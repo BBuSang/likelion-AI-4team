@@ -1,5 +1,6 @@
 // 관리자: 탭(승인 대기 / 사용자 / 팀 / 변경 기록) + 표 + 오른쪽 상세
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { RefreshCw, Search, UserPlus } from 'lucide-react';
 import { errMsg, fmtTime } from '@/shared/utils/error';
 import type { Role, UserStatus } from '@/shared/types/user.types';
@@ -399,15 +400,17 @@ function LogDetail({ l, who }: { l: AuditLog; who: (id: number | null) => string
 // 변경 기록 한 줄을 읽기 쉬운 말로
 //   status ACTIVE→SUSPENDED → "계정 정지", SUSPENDED→ACTIVE → "정지 해제", 역할·팀·직급은 "역할: 직원 → 팀장" …
 //   모르는 항목은 예전처럼 "항목: 전 → 후" 로
+const SUSPEND_COLOR = '#e06666'; // 계정 정지: 옅은 빨강
 const VIS_KO: Record<string, string> = { public: '공개', team: '팀', restricted: '제한' };
 const v = (x: unknown) => (x === null || x === undefined || x === '' ? '없음' : Array.isArray(x) ? x.join(', ') : String(x));
 const statusName = (x: unknown) => STATUS[x as UserStatus]?.n ?? v(x);
 const roleKo = (x: unknown) => (x ? roleName(x as Role) : '없음');
 
-function describePart(action: string, k: string, a: unknown, b: unknown): string | null {
+// 승인·정보 변경의 팀·직급, 팀 추가·변경·가져오기의 팀 이름은 굵게. 계정 정지는 옅은 빨강
+function describePart(action: string, k: string, a: unknown, b: unknown): ReactNode {
   switch (k) {
     case 'status':
-      if (b === 'SUSPENDED') return '계정 정지';
+      if (b === 'SUSPENDED') return <span style={{ color: SUSPEND_COLOR }}>계정 정지</span>;
       if (a === 'SUSPENDED' && b === 'ACTIVE') return '정지 해제';
       if (a === 'PENDING' && b === 'ACTIVE') return '가입 승인';
       return `계정 상태: ${statusName(a)} → ${statusName(b)}`;
@@ -419,14 +422,15 @@ function describePart(action: string, k: string, a: unknown, b: unknown): string
       if (b == null) return `직원 연결 해제 (${v(a)})`;
       return `직원 연결 변경: ${v(a)} → ${v(b)}`;
     case 'createdEmployee': return `새 직원 번호 만듦: ${v(b)}`;
-    case 'position': return `직급: ${v(a)} → ${v(b)}`;
+    case 'position': return <>직급: {v(a)} → <b>{v(b)}</b></>;
     case 'team':
-      if (action === 'create_team') return `팀 추가: ${v(b)}`;
-      if (action === 'update_team') return `${v(b)} 팀`;
+      if (action === 'create_team') return <>팀 추가: <b>{v(b)}</b></>;
+      if (action === 'update_team') return <><b>{v(b)}</b> 팀</>;
       if (action === 'update_doc') return `문서 팀: ${v(a)} → ${v(b)}`;
-      return `팀: ${v(a)} → ${v(b)}`;
+      if (action === 'update') return <>팀 변경: {v(a)} → <b>{v(b)}</b></>;
+      return <>팀: {v(a)} → <b>{v(b)}</b></>;
     case 'active': return b ? '가입 선택칸에 다시 보이기' : '가입 선택칸에서 숨기기';
-    case 'added': return `문서에서 가져온 팀: ${v(b)}`;
+    case 'added': return <>문서에서 가져온 팀: <b>{v(b)}</b></>;
     case 'doc': return action === 'delete_doc' ? `문서 ${v(a)} 삭제` : `문서 ${v(a)}`;
     case 'chunks': return `청크 ${v(a)}개 지움`;
     case 'visibility': return `공개 범위: ${VIS_KO[String(a)] ?? v(a)} → ${VIS_KO[String(b)] ?? v(b)}`;
@@ -435,13 +439,15 @@ function describePart(action: string, k: string, a: unknown, b: unknown): string
   }
 }
 
-function describe(action: string, changes: string) {
+function describe(action: string, changes: string): ReactNode {
+  let c: Record<string, [unknown, unknown]>;
   try {
-    const c = JSON.parse(changes) as Record<string, [unknown, unknown]>;
-    return Object.entries(c).map(([k, [a, b]]) => describePart(action, k, a, b)).filter(Boolean).join(' · ');
+    c = JSON.parse(changes) as Record<string, [unknown, unknown]>;
   } catch {
     return changes;
   }
+  const parts = Object.entries(c).map(([k, [a, b]]) => describePart(action, k, a, b)).filter(Boolean);
+  return parts.map((p, i) => <Fragment key={i}>{i > 0 && ' · '}{p}</Fragment>);
 }
 
 // ---------------------------------------------------------------- 팀
