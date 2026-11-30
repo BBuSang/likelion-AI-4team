@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
 import * as authApi from '@/features/auth/api/auth.api';
 import type { LoginRequest } from '@/features/auth/types/auth.types';
 import type { StoredUser } from '@/shared/types/user.types';
-import { getToken, getTokenExpiration, getUserInfo, removeToken, setToken, setUserInfo } from '@/shared/utils/tokenManager';
+import { getToken, getTokenExpiration, getUserInfo, isRememberMe, removeToken, setToken, setUserInfo } from '@/shared/utils/tokenManager';
 
 interface AuthContextType {
   user: StoredUser | null;
@@ -17,6 +17,7 @@ interface AuthContextType {
   isLoading: boolean;
   login: (body: LoginRequest) => Promise<StoredUser>;
   logout: () => void;
+  updateUser: (patch: Partial<StoredUser>) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -66,8 +67,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const login = async (body: LoginRequest): Promise<StoredUser> => {
     const res = await authApi.login(body);
     const remember = body.rememberMe ?? false;
-    const { email, name, team, position, role, admin } = res.user;
-    const u: StoredUser = { email, name, team, position, role, admin };
+    const { email, name, team, position, role, admin, avatar, avatarZoom, avatarX, avatarY } = res.user;
+    const u: StoredUser = { email, name, team, position, role, admin, avatar, avatarZoom, avatarX, avatarY };
     setToken(res.token, remember);
     setUserInfo(u, remember);
     setUser(u);
@@ -75,8 +76,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return u;
   };
 
+  /** 로그인 중 바뀐 내 정보(프로필 이미지 등)를 화면·저장소에 반영 */
+  const updateUser = useCallback((patch: Partial<StoredUser>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      setUserInfo(next, isRememberMe());
+      return next;
+    });
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ user, isAuthenticated: !!user, isLoading, login, logout }}>
+    <AuthContext.Provider value={{ user, isAuthenticated: !!user, isLoading, login, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

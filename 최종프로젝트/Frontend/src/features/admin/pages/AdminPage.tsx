@@ -5,6 +5,7 @@ import { errMsg, fmtTime } from '@/shared/utils/error';
 import type { Role, UserStatus } from '@/shared/types/user.types';
 import * as api from '../api/admin.api';
 import type { AdminUser, AuditLog, Candidate, Employee, Position, Team } from '../api/admin.api';
+import Avatar from '@/shared/components/Avatar';
 import { DocDetailPanel, DocsTab, EmployeesTab } from './DataTabs';
 import { PublicDocHint, PublicDocPanel, PublicDocsTab } from './PublicDocs';
 import type { PublicSource } from './PublicDocs';
@@ -290,7 +291,7 @@ function EditPanel({ u, users, teams, positions, onDone }: { u: AdminUser; users
   return (
     <div className="stack">
       <div className="row">
-        <div className="avatar">{u.name.slice(0, 1)}</div>
+        <Avatar name={u.name} avatar={u.avatar} zoom={u.avatarZoom} x={u.avatarX} y={u.avatarY} />
         <div><h2>{u.name}</h2><p className="small muted">{u.email}</p></div>
         <div className="spacer" />
         <span className={`badge ${STATUS[u.status].cls}`}>{STATUS[u.status].n}</span>

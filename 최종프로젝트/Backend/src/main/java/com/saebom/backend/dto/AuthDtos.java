@@ -39,12 +39,14 @@ public final class AuthDtos {
 
     /** 본인 정보. 비밀번호 해시·직원 번호는 내보내지 않음 */
     public record UserResponse(Long id, String email, String name, String team, String position,
-                               Role role, boolean admin, UserStatus status) {
+                               Role role, boolean admin, UserStatus status,
+                               String avatar, Integer avatarZoom, Integer avatarX, Integer avatarY) {
         public static UserResponse of(User u) {
             return new UserResponse(u.getId(), u.getEmail(), u.getName(),
                     u.getTeam() == null ? null : u.getTeam().getName(),
                     u.getPosition() == null ? null : u.getPosition().getName(),
-                    u.getRole(), u.isAdmin(), u.getStatus());
+                    u.getRole(), u.isAdmin(), u.getStatus(),
+                    u.getAvatar(), u.getAvatarZoom(), u.getAvatarX(), u.getAvatarY());
         }
     }
 
