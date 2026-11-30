@@ -401,21 +401,24 @@ function LogDetail({ l, who }: { l: AuditLog; who: (id: number | null) => string
 //   status ACTIVE→SUSPENDED → "계정 정지", SUSPENDED→ACTIVE → "정지 해제", 역할·팀·직급은 "역할: 직원 → 팀장" …
 //   모르는 항목은 예전처럼 "항목: 전 → 후" 로
 const SUSPEND_COLOR = '#e06666'; // 계정 정지: 옅은 빨강
+const APPROVE_COLOR = '#16a34a'; // 가입 승인: 초록
 const VIS_KO: Record<string, string> = { public: '공개', team: '팀', restricted: '제한' };
 const v = (x: unknown) => (x === null || x === undefined || x === '' ? '없음' : Array.isArray(x) ? x.join(', ') : String(x));
 const statusName = (x: unknown) => STATUS[x as UserStatus]?.n ?? v(x);
 const roleKo = (x: unknown) => (x ? roleName(x as Role) : '없음');
 
-// 승인·정보 변경의 팀·직급, 팀 추가·변경·가져오기의 팀 이름은 굵게. 계정 정지는 옅은 빨강
+// 승인·정보 변경의 팀·직급, 정보 변경의 역할, 팀 추가·변경·가져오기의 팀 이름은 굵게. 계정 정지는 굵은 옅은 빨강, 가입 승인은 초록
 function describePart(action: string, k: string, a: unknown, b: unknown): ReactNode {
   switch (k) {
     case 'status':
-      if (b === 'SUSPENDED') return <span style={{ color: SUSPEND_COLOR }}>계정 정지</span>;
+      if (b === 'SUSPENDED') return <b style={{ color: SUSPEND_COLOR }}>계정 정지</b>;
       if (a === 'SUSPENDED' && b === 'ACTIVE') return '정지 해제';
-      if (a === 'PENDING' && b === 'ACTIVE') return '가입 승인';
+      if (a === 'PENDING' && b === 'ACTIVE') return <span style={{ color: APPROVE_COLOR }}>가입 승인</span>;
       return `계정 상태: ${statusName(a)} → ${statusName(b)}`;
     case 'reason': return `사유: ${v(b)}`;
-    case 'role': return `역할: ${roleKo(a)} → ${roleKo(b)}`;
+    case 'role':
+      if (action === 'update') return <>역할: {roleKo(a)} → <b>{roleKo(b)}</b></>;
+      return `역할: ${roleKo(a)} → ${roleKo(b)}`;
     case 'admin': return b ? '관리자 권한 부여' : '관리자 권한 해제';
     case 'empId':
       if (a == null) return `직원 연결: ${v(b)}`;
