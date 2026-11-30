@@ -196,7 +196,7 @@ def process_job(job_id, docs):
                 spans = sorted(scored["spans"], key=lambda s: (s["start"], s["end"]))
                 det = [{"label": s["label"], "start": s["start"], "end": s["end"]} for s in spans]
                 review = {"needs_review": scored["needs_review"],
-                          "flags": [{k: s[k] for k in ("label", "start", "end", "flag", "p")} for s in spans if "flag" in s],
+                          "flags": [pii_pipeline.review_flag(s) for s in spans if "flag" in s],
                           "hints": scored["hints"]}
                 if not d["doc_type"]:   # 종류 자동: 저장된 문서와 비교해 고름. 애매하면 사람이 확인
                     try:
@@ -510,7 +510,7 @@ def edit_text(staging_id, actor, text, spans):
                 added.append({"label": x["label"], "start": x["start"], "end": x["end"]})
         final = by_pos(kept + added)
         flags = remap_spans(old, text, old_review.get("flags") or [])[0] + \
-            [{k: x[k] for k in ("label", "start", "end", "flag", "p")} for x in fresh if "flag" in x]
+            [pii_pipeline.review_flag(x) for x in fresh if "flag" in x]
         hints = remap_spans(old, text, old_review.get("hints") or [])[0] + [h for h in scored["hints"] if touches(h)]
         review = {"needs_review": True, "flags": by_pos(flags), "hints": by_pos(hints), "edited": True}
         if old_review.get("doc_type_check"):

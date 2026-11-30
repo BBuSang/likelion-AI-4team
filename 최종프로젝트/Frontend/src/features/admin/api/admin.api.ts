@@ -8,6 +8,7 @@ export interface AdminUser {
   teamId: number | null; team: string | null; positionId: number | null; position: string | null;
   role: Role; admin: boolean; status: UserStatus; empId: string | null;
   approvedBy: number | null; approvedAt: string | null; createdAt: string;
+  avatar: string | null; avatarZoom: number | null; avatarX: number | null; avatarY: number | null;
 }
 export interface Employee { empId: string; name: string; team: string | null; position: string | null; role: Role; nDocs: number; sameTeam: boolean | null }
 export interface Candidate { employee: Employee; linkedTo: number | null }

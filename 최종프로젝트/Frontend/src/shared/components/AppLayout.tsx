@@ -4,6 +4,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { BarChart3, LogOut, MessageCircle, Upload, UserRound, Users } from 'lucide-react';
 import { useAuth } from '@/shared/contexts/AuthContext';
 import { LogoMark, LogoRow } from './Logo';
+import Avatar from './Avatar';
 import './layout.css';
 
 const ROLE_NAME = { STAFF: '직원', LEAD: '팀장', AUDITOR: '감사' } as const;
@@ -36,7 +37,7 @@ export default function AppLayout() {
         <div className="spacer" />
         {user && (
           <div className="me-box" title={`${user.name}${user.admin ? ' (관리자)' : ''} · ${user.team ?? '팀 없음'} · ${ROLE_NAME[user.role]}`}>
-            <div className="avatar">{user.name.slice(0, 1)}</div>
+            <Avatar name={user.name} avatar={user.avatar} zoom={user.avatarZoom} x={user.avatarX} y={user.avatarY} />
             <div className="nav-label" style={{ minWidth: 0 }}>
               {/* 이름(+관리자) / 팀 / 역할을 한 줄씩 — 길어도 다음 줄로 밀리지 않고 말줄임 */}
               <p className="me-name"><span className="me-line">{user.name}</span>{user.admin && <span className="me-admin">관리자</span>}</p>

@@ -19,7 +19,8 @@ public final class AdminDtos {
     public record AdminUserResponse(Long id, String email, String name,
                                     Long teamId, String team, Long positionId, String position,
                                     Role role, boolean admin, UserStatus status, String empId,
-                                    Long approvedBy, LocalDateTime approvedAt, LocalDateTime createdAt) {
+                                    Long approvedBy, LocalDateTime approvedAt, LocalDateTime createdAt,
+                                    String avatar, Integer avatarZoom, Integer avatarX, Integer avatarY) {
         public static AdminUserResponse of(User u) {
             return new AdminUserResponse(u.getId(), u.getEmail(), u.getName(),
                     u.getTeam() == null ? null : u.getTeam().getId(),
@@ -27,7 +28,8 @@ public final class AdminDtos {
                     u.getPosition() == null ? null : u.getPosition().getId(),
                     u.getPosition() == null ? null : u.getPosition().getName(),
                     u.getRole(), u.isAdmin(), u.getStatus(), u.getEmpId(),
-                    u.getApprovedBy(), u.getApprovedAt(), u.getCreatedAt());
+                    u.getApprovedBy(), u.getApprovedAt(), u.getCreatedAt(),
+                    u.getAvatar(), u.getAvatarZoom(), u.getAvatarX(), u.getAvatarY());
         }
     }
 

@@ -181,4 +181,26 @@ class IngestAndMeTest {
                 .andExpect(status().isUnauthorized());
         token("pw@ingest.test", "newpassword1");
     }
+
+    @Test
+    void changeAvatar() throws Exception {
+        staff("avatar@ingest.test");
+        String t = token("avatar@ingest.test", "password123");
+        send(put("/api/me/avatar"), Map.of("avatar", "https://evil.test/x.png"), t).andExpect(status().isBadRequest());
+        send(put("/api/me/avatar"), Map.of("avatar", "../a5.svg"), t).andExpect(status().isBadRequest());
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg"), t)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").value("a5.svg"));
+        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + t)).andExpect(jsonPath("$.avatar").value("a5.svg"));
+        // 확대·위치: 범위 밖이면 400, 안이면 저장
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg", "zoom", 50), t).andExpect(status().isBadRequest());
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg", "x", 101), t).andExpect(status().isBadRequest());
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg", "zoom", 180, "x", 40, "y", 20), t)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatarZoom").value(180))
+                .andExpect(jsonPath("$.avatarX").value(40)).andExpect(jsonPath("$.avatarY").value(20));
+        // 기본으로 되돌리면 확대·위치도 지움
+        send(put("/api/me/avatar"), new java.util.HashMap<String, Object>() {{ put("avatar", null); put("zoom", 200); }}, t)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").doesNotExist())
+                .andExpect(jsonPath("$.avatarZoom").doesNotExist());
+        send(put("/api/me/avatar"), Map.of("avatar", "a1.svg"), null).andExpect(status().isUnauthorized());
+    }
 }

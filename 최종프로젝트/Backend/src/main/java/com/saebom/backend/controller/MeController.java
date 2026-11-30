@@ -3,9 +3,12 @@ package com.saebom.backend.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.saebom.backend.ai.AiClient;
 import com.saebom.backend.dto.AuthDtos.ApiResponse;
+import com.saebom.backend.dto.AuthDtos.UserResponse;
 import com.saebom.backend.security.UD;
 import com.saebom.backend.service.UserService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +33,21 @@ public class MeController {
     public ApiResponse password(@AuthenticationPrincipal UD me, @Valid @RequestBody PasswordRequest req) {
         userService.changePassword(me.getUser().getId(), req.currentPassword(), req.newPassword());
         return new ApiResponse(true, "비밀번호를 바꿨어요.");
+    }
+
+    /**
+     * avatar: 미리 넣어 둔 이미지 파일명 (UserService.AVATARS), null 이면 기본(이름 첫 글자).
+     * zoom: 확대 % (100~300), x·y: 보이는 위치 % (0~100). 셋 다 비워도 됨
+     */
+    public record AvatarRequest(String avatar,
+                                @Min(100) @Max(300) Integer zoom,
+                                @Min(0) @Max(100) Integer x,
+                                @Min(0) @Max(100) Integer y) {}
+
+    /** 프로필 이미지 고르기 + 확대·위치 (본인 것만) */
+    @PutMapping("/api/me/avatar")
+    public UserResponse avatar(@AuthenticationPrincipal UD me, @Valid @RequestBody AvatarRequest req) {
+        return UserResponse.of(userService.changeAvatar(me.getUser().getId(), req.avatar(), req.zoom(), req.x(), req.y()));
     }
 
     /** 내 실명 보기 기록 (개수만, 실명·토큰 없음) */

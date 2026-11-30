@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { AlertTriangle, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '@/shared/contexts/AuthContext';
 import { errMsg } from '@/shared/utils/error';
+import { applyReveal } from '@/shared/utils/pii';
 import * as chatApi from '../api/chat.api';
 import type { RestoreResult } from '../api/chat.api';
 import AnswerMarkdown from './AnswerMarkdown';
@@ -16,9 +17,10 @@ interface Props {
   compact?: boolean;
   markdown?: boolean; // 답변: 마크다운으로 꾸며 보여 줌 (문서 조각은 원문 그대로)
   labels?: boolean; // 근거 문서: 소제목(질의요지:·회답: …) 굵게
+  reveal?: Record<string, string>; // 질문에 쓴 이름 중 데이터에 없는 사람: {토큰: 친 말} — 가리지 않고 보여 줌 (화면에서만)
 }
 
-export default function Restorable({ text, docIds, onCite, compact, markdown, labels }: Props) {
+export default function Restorable({ text, docIds, onCite, compact, markdown, labels, reveal }: Props) {
   const { user } = useAuth();
   const [result, setResult] = useState<RestoreResult | null>(null);
   const [asking, setAsking] = useState(false);
@@ -26,8 +28,9 @@ export default function Restorable({ text, docIds, onCite, compact, markdown, la
   const [error, setError] = useState('');
   // 예전 대화: 근거 문서가 다시 적재·삭제돼 지금 DB 에 없으면 되돌릴 값이 없음 (권한·시간 때문이 아님)
   const docsGone = !!result && result.restored === 0 && !result.denied.length && !result.outside?.length && !result.docs.length
-    && docIds.some((d) => /^(?![LOF])[A-Z]\d/.test(d)); // 사내 문서만 (L·O·F 번호는 회신 사례)
-  const hasToken = /<[A-Z_]+_[0-9A-Za-z]+>/.test(text);
+    && docIds.some((d) => /^(?![LOF])[A-Z]\d/.test(d)); // 사내 문서만 (L·O·F 번호는 회신 사례)s
+  const shown = applyReveal(result ? result.text : text, reveal); // 서버로는 토큰 상태 그대로 보냄
+  const hasToken = /<[A-Z_]+_[0-9A-Za-z]+>/.test(applyReveal(text, reveal));
 
   const run = async (purpose?: string) => {
     setAsking(false);
@@ -45,10 +48,10 @@ export default function Restorable({ text, docIds, onCite, compact, markdown, la
   return (
     <div>
       {markdown ? (
-        <AnswerMarkdown text={result ? result.text : text} onCite={onCite} denied={result?.denied} />
+        <AnswerMarkdown text={shown} onCite={onCite} denied={result?.denied} />
       ) : (
         <div style={{ whiteSpace: 'pre-wrap', fontSize: compact ? 12 : 14, lineHeight: 1.8 }}>
-          <MaskedText text={result ? result.text : text} onCite={onCite} denied={result?.denied} labels={labels} />
+          <MaskedText text={shown} onCite={onCite} denied={result?.denied} labels={labels} />
         </div>
       )}
       {hasToken && (

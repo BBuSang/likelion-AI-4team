@@ -70,6 +70,11 @@ def detect(text):
 REVIEW_MODEL_P = float(os.getenv("REVIEW_MODEL_P") or (0.99 if os.getenv("PII_MODEL_ATONLEE") else 0.9))
 REVIEW_RULE_NAME_P = 0.5
 REVIEW_HINT_P = 0.1
+# 오탐 가능성 높음 (검수 화면에서 따로 묶어 보임 — 탐지 결과는 그대로, 사람이 보고 지움. 2026-11-30)
+#   disagree 중 모델 이름 확률 < REVIEW_LIKELY_FP_P 이고 뒤에 호칭·직함이 없는 것 ('배송지', '내선번호' 의 '선번호')
+#   개발용(synth_dev·synth_hard_dev·synth2)에서 고르고 확인용 6개 세트에서 한 번 잼: 69곳 중 63곳 오탐, 6곳은 실제 이름
+#   ('고객 독고다율 요청으로', '받는 분: 도하린') → 자동으로 지우면 이름이 새므로 표시만 함
+REVIEW_LIKELY_FP_P = 0.0005
 FLAG_KO = {"low_conf": "모델 확신 낮음", "rule_added": "보완 규칙이 추가", "disagree": "규칙·모델 판단이 다름"}
 
 
@@ -94,7 +99,9 @@ def detect_scored(text):
                 else "rule_added" if src == "complete"
                 else "disagree" if src == "rule" and s["label"] == "person" and (p or 0.0) < REVIEW_RULE_NAME_P
                 else None)
-        spans.append({**s, "src": src, "p": p, **({"flag": flag} if flag else {})})
+        likely_fp = (flag == "disagree" and (p or 0.0) < REVIEW_LIKELY_FP_P
+                     and not _TITLE_AFTER.match(text[s["end"]:s["end"] + 6]))
+        spans.append({**s, "src": src, "p": p, **({"flag": flag} if flag else {}), **({"likely_fp": True} if likely_fp else {})})
     hints = []
     for st, en, is_o, by in toks:
         if not is_o or not by:
@@ -107,6 +114,11 @@ def detect_scored(text):
         else:
             hints.append({"label": lab, "start": st, "end": en, "p": round(p, 4)})
     return {"spans": spans, "hints": hints, "needs_review": any("flag" in s for s in spans)}
+
+
+def review_flag(s):
+    """검수 정보(review.flags)에 넣을 한 구간 — 오탐 가능성 높음 표시가 있으면 같이"""
+    return {**{k: s[k] for k in ("label", "start", "end", "flag", "p")}, **({"likely_fp": True} if s.get("likely_fp") else {})}
 
 
 # ---------------------------------------------------------------- 탐지 보완
@@ -186,6 +198,13 @@ _ONE_INTRO = re.compile(r"(?:팀|부|센터|지점|본부|실)\s([가-힣])(?=(?
 _ONE_SPACED = re.compile(r"(?:(?<=[.,!?]\s)|(?<=^)|(?<=\n)|(?<=[가-힣]{2}\s))([가-힣])(?=\s(?:고객님|님)(?:께서|께|이|은|의|을)?(?![가-힣]))",
                          re.M)
 _ONE_SPACED_NOT = set("전각본귀새옛총현모타이그저해신구원매동당우남여내외제및또더단첫한두세네각고")
+# ⑦ 남은 이름 오탐 (2026-11-30, holdout2 개선 후 재탐지에서 찾음)
+#  - 따옴표 안 상품 이름: "※ '새봄 한결 플러스' 카드" — 회사 이름 뒤에 상품명이 끼어 _ORG_AFTER 가 못 봄
+#  - '정다운 금융 생활'(형용사 + 명사)은 빼지 않음: '정다운 연락처 변경' 같은 실제 이름까지 놓쳐 유출 위험이 더 큼
+_QUOTE_OPEN, _QUOTE_CLOSE = "'\"‘“「『", "'\"’”」』"
+#    따옴표 안이 이름 하나뿐이면('가온' 상품) 빼지 않음 — synth_hard 정답이 이 꼴을 이름으로 봄
+_PRODUCT_AFTER = re.compile(rf"^[^\n{_QUOTE_CLOSE}]{{0,20}}[{_QUOTE_CLOSE}]\s?"
+                            r"(?:카드|상품|서비스|적금|예금|대출|요금제|플랜|혜택|이벤트|프로그램|패키지)")
 
 
 _kiwi = None
@@ -201,6 +220,19 @@ def _get_kiwi():
 
 def _word_tags(w):
     return [t.tag for t in _get_kiwi().analyze(w, top_n=1)[0][0]]
+
+
+def _in_product_quote(text, s):
+    """구간이 '…' 따옴표 안에 있고 닫는 따옴표 바로 뒤가 '카드'·'상품' 같은 말 → 상품 이름"""
+    before = text[max(0, s["start"] - 20):s["start"]]
+    opened = max(before.rfind(q) for q in _QUOTE_OPEN)
+    if opened < 0 or "\n" in before[opened:] or any(q in before[opened + 1:] for q in _QUOTE_CLOSE):
+        return False
+    m = _PRODUCT_AFTER.match(text[s["end"]:s["end"] + 40])
+    if not m:
+        return False
+    inside = before[opened + 1:] + text[s["end"]:s["end"] + m.end()]
+    return bool(re.search(r"[가-힣A-Za-z]", re.sub(rf"[{_QUOTE_CLOSE}].*", "", inside, flags=re.S)))
 
 
 def kiwi_tokens(text):
@@ -347,6 +379,8 @@ def complete_spans(text, spans):
             continue  # '청솔은행', '가람은행', 'Saebom Card' — 회사 이름
         if s["label"] == "person" and _DOC_NO_AFTER.match(after):
             continue  # '소보-2026-3148' 문서번호 머리
+        if s["label"] == "person" and _in_product_quote(text, s):
+            continue  # "'새봄 한결 플러스' 카드" — 상품 이름
         if s["label"] == "person" and not _TITLE_AFTER.match(after[:6]):
             if (_LAW_ABBR.fullmatch(w) or (after[:1] == "법" and len(w) == 2) or w in _NOT_NAME_WORDS
                     or w in _ROLE_NOUNS or w in _FORM_WORDS or (w + after[:1]) in _ROLE_NOUNS):
