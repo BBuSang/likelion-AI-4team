@@ -76,15 +76,14 @@ class Display:
     def wraps(self, d):
         """PDF 한 글 상자 안에서 줄이 바뀐 자리 (앞 줄 끝 6자, 다음 줄 첫 6자) — 한글·숫자·영문만"""
         if d not in self._wraps:
-            import pymupdf
+            import pdf_cache
             out = set()
-            pdf = pymupdf.open(DATA / "docs" / self.T[d]["file"])
-            for pn, pg in enumerate(pdf, 1):
+            f = DATA / "docs" / self.T[d]["file"]
+            for pn in range(1, pdf_cache.page_count(f) + 1):
                 if self.role.get((d, pn), "body") != "body":
                     continue
-                for b in pg.get_text("dict")["blocks"]:
-                    ls = [(kk("".join(s["text"] for s in l["spans"])), l["bbox"], max((s["size"] for s in l["spans"]), default=10))
-                          for l in b.get("lines", [])]
+                for blk in pdf_cache.lines(f, pn):
+                    ls = [(kk(t), bb, sz) for t, bb, sz in blk]
                     ls = [x for x in ls if x[0]]
                     if len(ls) < 2:
                         continue
@@ -223,20 +222,16 @@ class Display:
     def pdf_tables(self, d):
         """문서의 PDF 표 → [(칸 글 g, 병합 span)] (s55 의 칸 좌표·병합 계산)"""
         if d not in self._ptab:
-            import pymupdf
-            import s55_pdf_tables as s55
+            import pdf_cache                              # find_tables·칸 계산은 쪽마다 한 번 (data/stage/pdf_cache)
             out = []
-            pdf = pymupdf.open(DATA / "docs" / self.T[d]["file"])
-            for pn, pg in enumerate(pdf, 1):              # 본문 쪽의 PDF 표 전부 (이미 화면에서 표인 것은 일반 줄에서 안 찾아짐)
+            f = DATA / "docs" / self.T[d]["file"]
+            for pn in range(1, pdf_cache.page_count(f) + 1):   # 본문 쪽의 PDF 표 전부 (이미 화면에서 표인 것은 일반 줄에서 안 찾아짐)
                 if self.role.get((d, pn), "body") != "body":
                     continue
-                for tb in pg.find_tables().tables:
-                    if tb.row_count < 2 or tb.col_count < 2:
+                for tb in pdf_cache.tables(f, pn):
+                    if tb["row_count"] < 2 or tb["col_count"] < 2 or tb["grid"] is None:
                         continue
-                    try:
-                        g, span = s55.grid(tb)
-                    except Exception:  # noqa: BLE001
-                        continue
+                    g, span = tb["grid"], tb["span"]
                     if len(g[0]) >= 2 and sum(1 for r in g for c in r if c) >= 3:   # 쪽 끝 2×2 표('… / 부가 서비스 | ■ 자동이체') 포함
                         out.append((g, span))
             self._ptab[d] = out
@@ -401,7 +396,7 @@ class Display:
         return out
 
     def pdf_frame(self, L, d):
-        """PDF 2칸 표(행 이름 | 값)의 행이 2개 넘게 이어지는 줄 묶음 → 2칸 HTML 표 (머리글 없는 표 — 투자설명서 공모개요·영문 설명서)
+        """PDF 2칸 표(행 이름 | 값)의 행이 2개 넘게 이어지는 줄 묶음 → ("TABLE", 머리글, 행) 항목 (머리글 없는 표 — 투자설명서 공모개요·영문 설명서)
         행 이름 줄 다음 값 줄이 PDF 값으로 시작해야 행으로 봄, 마지막 행 값은 PDF 값 글자 수만큼"""
         rows = self.pdf_rows(d)
         if not rows or not L:
@@ -457,18 +452,11 @@ class Display:
             single = len(run) == 1 and len(run[0][1]) >= 1 and len(kk(run[0][0])) >= 2 and P[i][1] is not None \
                 and sum(1 for _, oi in P if oi == P[i][1]) == 1 and len("".join(kk(x) for x in run[0][1])) >= 15
             if len(run) >= 2 or single:                   # 한 행만 이 묶음에 있는 표 ('부가 서비스 | ■ 자동이체 서비스 …')
-                h = "<table>"
+                hd = None
                 if len(out) >= 2 and all(isinstance(x[1], int) for x in out[-2:]) and \
                         (re.sub(r"\s", "", out[-2][0]), re.sub(r"\s", "", out[-1][0])) in self.HEADS:   # 바로 앞 '구분 / 내용' 두 줄은 머리글 행
-                    hd = [out.pop()[0], out.pop()[0]][::-1]
-                    h += "<tr>" + "".join(f"<th>{_html.escape(x.strip())}</th>" for x in hd) + "</tr>"
-                for ri, (lab, body) in enumerate(run):
-                    if ri == 0 and len(body) == 1 and ((kk(lab), kk(body[0])) in self.pdf_labels(d)[1]
-                                                       or (re.sub(r"\s", "", lab), re.sub(r"\s", "", body[0])) in self.HEADS):
-                        h += f"<tr><th>{_html.escape(lab)}</th><th>{_html.escape(body[0].strip())}</th></tr>"   # 머리글 행
-                        continue
-                    h += f"<tr><th>{_html.escape(lab)}</th><td>{self.cell(body, d, frame=False)}</td></tr>"
-                out.append((h + "</table>", None))
+                    hd = [x.strip() for x in [out.pop()[0], out.pop()[0]][::-1]]
+                out.append((("TABLE", hd, run), None))
                 i = j
             else:
                 out.append(P[i])
@@ -477,7 +465,7 @@ class Display:
         total = Counter(oi for _, oi in P)
         res = []
         for t, oi in out:
-            if res and oi is not None and res[-1][1] == oi:
+            if res and oi is not None and res[-1][1] == oi and isinstance(t, str):
                 res[-1] = (res[-1][0] + " " + t, oi, res[-1][2] + 1)
             else:
                 res.append((t, oi, 1))
@@ -694,7 +682,7 @@ class Display:
         keep = {x for _, rep in self.manual.get(d, []) for x in rep}   # PDF 보고 직접 만든 표는 그대로
         return "\n".join(l if l in keep else re.sub(r"[^<>\n]+(?:<br>[^<>\n]+)+", fix, l) for l in text.split("\n"))
 
-    def cell(self, lines, d, frame=True):
+    def cell(self, lines, d):
         """칸 본문 → HTML (줄바꿈 이음 → md 표는 HTML 표, 나머지 줄은 <br>)"""
         text, _ = s54.convert_text("\n".join(self.pdf_inject(self.join_lines(lines, d), d)), d)
         parts = []
@@ -704,32 +692,81 @@ class Display:
             parts.append(l if l.lstrip().startswith("<table") else _html.escape(l.strip(), quote=False))
         return "<br>".join(parts)
 
+    def render_table(self, hdr, rows, d, headrow=False):
+        """2칸 틀 표 그리기 (모든 행 찾기 규칙이 함께 씀): 머리글 행 → 행마다 PDF 다음 행이 섞였으면 나누고(expand_row) 행 이름 | 값
+        headrow (PDF 행 이름 표): 머리글이 따로 없고 첫 행이 '구분 / 내용' 같은 머리글 쌍이면 그 행을 머리글로"""
+        h = "<table>"
+        if hdr:
+            h += "<tr>" + "".join(f"<th>{_html.escape(x)}</th>" for x in hdr) + "</tr>"
+        for ri, (lab, body) in enumerate(rows):
+            if ri == 0 and headrow and not hdr and len(body) == 1 and ((kk(lab), kk(body[0])) in self.pdf_labels(d)[1]
+                                                          or (re.sub(r"\s", "", lab), re.sub(r"\s", "", body[0])) in self.HEADS):
+                h += f"<tr><th>{_html.escape(lab)}</th><th>{_html.escape(body[0].strip())}</th></tr>"
+                continue
+            for a, b in self.expand_row(lab, body, d):
+                h += f"<tr><th>{_html.escape(a)}</th><td>{self.cell(b, d)}</td></tr>"
+        return h + "</table>"
+
     def group(self, secs, d, head=None):
-        """청크 묶음(같은 큰 제목의 섹션들) → 화면 글"""
+        """청크 묶음(같은 큰 제목의 섹션들) → 화면 글
+        2칸 틀 표는 한 곳에서: 아래 행 찾기 규칙이 찾은 (행 이름, 값 줄)을 표 버퍼 하나에 모으고, 일반 글이 나오면 render_table 로 그림
+          - 틀 섹션(is_frame·rows): '2. 거래조건 > 가입대상' 처럼 행이 섹션인 표형 설명서
+          - 머리글 묶음(label_blocks): 섹션 글 안 '구분 / 내용' 두 줄 뒤 '행 이름 줄 + 값 줄', 머리글이 앞 묶음에 있는 이어진 표
+          - PDF 행 이름(pdf_frame): 행 이름 바로 뒤 글이 PDF 그 행 값으로 시작하는 줄 묶음 (줄 끝·중간에 붙은 행 이름은 떼어 냄)
+          - 섹션에 걸친 칸(cell_owner): 행 이름 섹션 뒤 '■'·'-' 섹션이 그 칸의 값 (투자설명서 '부가 서비스')
+          - 수동 칸(display_manual type cell): 번호 제목 섹션이 PDF 한 칸에 들어가는 곳 (D097)
+        일반 줄은 PDF 칸 넣기(pdf_inject) → md 표 HTML(s54) 로"""
         out = [head] if head else []
-        table, hdr = [], None
+        tb = {"hdr": None, "rows": [], "kind": None}
 
         def flush():
-            nonlocal table, hdr
-            if hdr and not table:        # '구분 / 내용' 다음 틀 행이 이 묶음에 없으면 머리글 행만 표로 (PDF 에서 표 첫 행)
-                out.append("<table><tr>" + "".join(f"<th>{_html.escape(x)}</th>" for x in hdr) + "</tr></table>")
-            if table:
-                h = "<table>"
-                if hdr:
-                    h += "<tr>" + "".join(f"<th>{_html.escape(x)}</th>" for x in hdr) + "</tr>"
-                for lab0, body0 in table:
-                    for lab, body in self.expand_row(lab0, body0, d):
-                        h += f"<tr><th>{_html.escape(lab)}</th><td>{self.cell(body, d)}</td></tr>"
-                out.append(h + "</table>")
-            table, hdr = [], None
+            if tb["rows"] or tb["hdr"]:
+                out.append(self.render_table(tb["hdr"], tb["rows"], d, tb["kind"] == "pdf"))
+            tb["hdr"], tb["rows"], tb["kind"] = None, [], None
 
-        def render_block(item):
-            _, hd, rws = item
-            h = "<table><tr>" + "".join(f"<th>{_html.escape(x)}</th>" for x in hd) + "</tr>"
-            for lab0, body0 in rws:
-                for lab, body in self.expand_row(lab0, body0, d):
-                    h += f"<tr><th>{_html.escape(lab)}</th><td>{self.cell(body, d)}</td></tr>"
-            return h + "</table>"
+        def add(hdr, rows, cont=False, kind="frame"):
+            """표 버퍼에 행 넣기 — 새 머리글·다른 규칙(kind)이면 새 표, cont: 같은 행 이름이 이어지면 앞 행 값에 붙임 (섹션으로 나뉜 한 칸)
+            kind: frame(틀 섹션·머리글 뒤 틀) · cell(섹션에 걸친 칸·수동 칸) · block(머리글 묶음) · pdf(PDF 행 이름) — block·pdf 는 늘 표 하나"""
+            if (tb["rows"] or tb["hdr"]) and (hdr or kind in ("block", "pdf") or (tb["kind"] not in (None, kind) and not (tb["kind"] == "frame" and not tb["rows"]))):
+                flush()
+            if hdr:
+                tb["hdr"] = list(hdr)
+            tb["kind"] = kind
+            for lab, body in rows:
+                if cont and tb["rows"] and kk(tb["rows"][-1][0]) == kk(lab):
+                    tb["rows"][-1][1] += list(body)
+                else:
+                    tb["rows"].append([lab, list(body)])
+
+        def text(lines):
+            """일반 글 줄 (PDF 칸 넣기 → md 표 HTML)"""
+            if not lines:
+                return
+            conv = s54.convert_text("\n".join(self.pdf_inject(lines, d)), d)[0].split("\n")
+            if any(x.strip() for x in conv):
+                flush()
+            out.extend(conv)
+
+        def items(L):
+            """일반 줄 → 행 찾기 (머리글 묶음 → PDF 행 이름) → 표 버퍼 / 일반 글"""
+            buf = []
+            for x in self.label_blocks(L, d) + [None]:
+                if isinstance(x, str):
+                    buf.append(x)
+                    continue
+                if buf:
+                    sub = []
+                    for y in self.pdf_frame(buf, d):
+                        if isinstance(y, str):
+                            sub.append(y)
+                        else:
+                            text(sub)
+                            sub = []
+                            add(y[1], y[2], kind="pdf")
+                    text(sub)
+                    buf = []
+                if x is not None:
+                    add(x[1], x[2], kind="block")
 
         pending = []
         self._sec_names = {kk(s["section"]) for s in secs}
@@ -737,7 +774,7 @@ class Display:
 
         def plain_block():
             """이어진 일반 섹션들의 줄 (섹션 경계를 넘는 표 — 용어 하나가 섹션 하나인 '용어 / 설명' 표)"""
-            nonlocal pending, hdr
+            nonlocal pending
             L, pending = pending, []
             if not L:
                 return
@@ -747,94 +784,56 @@ class Display:
                     if [x.strip() for x in L[q:q + n]] == find:
                         L = L[:q] + rep + L[q + n:]
                         break
-            # 다음이 틀이고 이 섹션이 '구분 / 내용' 두 줄로 끝나면 표 머리글로
+            hdr = None                                    # 다음이 틀이고 이 섹션이 '구분 / 내용' 두 줄로 끝나면 표 머리글로
             if len(L) >= 2 and re.sub(r"\s", "", L[-2]) == "구분" and re.sub(r"\s", "", L[-1]) == "내용":
                 hdr = [L[-2].strip(), L[-1].strip()]
                 L = L[:-2]
-            buf = []
-            for x in self.label_blocks(L, d) + [None]:
-                if isinstance(x, str):
-                    buf.append(x)
-                    continue
-                if buf:                                   # 이어진 일반 줄은 한꺼번에 (md 표가 여러 줄이라)
-                    out.extend(s54.convert_text("\n".join(self.pdf_inject(self.pdf_frame(buf, d), d)), d)[0].split("\n"))
-                    buf = []
-                if x is not None:
-                    out.append(x)
+            items(L)
+            if hdr:
+                add(hdr, [])
 
         own = self.cell_owner(d)
-        cells = []                                        # [(행 이름, 값 줄)] — 섹션 여러 개로 나뉜 PDF 칸
-
-        def flush_cells():
-            nonlocal cells
-            if cells:
-                out.append("<table>" + "".join(f"<tr><th>{_html.escape(a)}</th><td>{self.cell(b, d)}</td></tr>" for a, b in cells) + "</table>")
-            cells = []
-
         for s in secs:
+            L = s["text"].split("\n")
             cm = self.cellman.get(d, {}).get(s["seq"])
             if cm:                                        # 수동 지정 칸: 섹션(칸 끝 줄까지)을 행 이름 칸 값으로, 나머지는 일반 글
                 plain_block()
-                flush()
-                L = s["text"].split("\n")
-                k = len(L)
-                if cm[1]:
-                    k = next((i + 1 for i, x in enumerate(L) if cm[1] in x), len(L))
-                if cells and kk(cells[-1][0]) == kk(cm[0]):
-                    cells[-1][1] += self.join_lines(L[:k], d)
-                else:
-                    cells.append([cm[0], self.join_lines(L[:k], d)])
+                k = next((i + 1 for i, x in enumerate(L) if cm[1] in x), len(L)) if cm[1] else len(L)
+                add(None, [(cm[0], self.join_lines(L[:k], d))], cont=True, kind="cell")
                 if k < len(L):
-                    flush_cells()
+                    flush()
                     pending += self.join_lines(L[k:], d)
                 continue
             o = own.get(s["seq"])
             if o and o[2] < 0 and o[0] == s["seq"]:       # 끝 줄이 행 이름인 섹션: 앞은 일반 글, 끝 줄은 이 묶음에 값 섹션이 이어질 때만 행 이름 칸으로
-                L = s["text"].split("\n")
                 nxt = [x for x in secs if x["seq"] > s["seq"]]
                 if nxt and own.get(nxt[0]["seq"]) == o:
-                    flush_cells()
-                    if self.is_frame(s):
-                        plain_block()
-                    elif not pending:
-                        flush()
+                    plain_block()
                     pending += self.join_lines(L[:o[2]], d)
                     plain_block()
                     flush()
-                    cells.append([o[1], []])
+                    add(None, [(o[1], [])], kind="cell")
                     continue
                 o = None
             if o:
                 plain_block()
-                flush()
-                L = s["text"].split("\n")
                 if o[0] == s["seq"] and o[2] > 0:         # 행 이름 섹션: 행 이름 줄 + (있으면) 값 줄
-                    k = 0
-                    acc = ""
+                    k, acc = 0, ""
                     while k < len(L) and len(acc) < len(kk(o[1])):
                         acc += kk(L[k])
                         k += 1
-                    cells.append([" ".join(x.strip() for x in L[:k] if x.strip()), self.join_lines(L[k:], d)])
-                elif cells and cells[-1][0] is not None and kk(cells[-1][0]) == kk(o[1]):
-                    cells[-1][1] += self.join_lines(L, d)
-                else:                                     # 행 이름 섹션은 앞 묶음에 있음 → 화면에서만 행 이름을 다시 붙임
-                    cells.append([o[1], self.join_lines(L, d)])
+                    add(None, [(" ".join(x.strip() for x in L[:k] if x.strip()), self.join_lines(L[k:], d))], kind="cell")
+                else:                                     # 값 섹션 (행 이름 섹션이 앞 묶음에 있으면 화면에서만 행 이름을 다시 붙임)
+                    add(None, [(o[1], self.join_lines(L, d))], cont=True, kind="cell")
                 continue
-            flush_cells()
             if self.is_frame(s):
                 plain_block()
-                if not table and out and isinstance(out[-1], tuple):    # 앞 섹션 끝의 '구분 | 내용' 표에 이어 붙임
-                    _, hdr, rws = out.pop()
-                    table = list(rws)
-                table += self.rows(s)
+                add(None, self.rows(s))
                 continue
-            if not pending:
-                flush()
-            pending += self.join_lines(s["text"].split("\n"), d)
-        flush_cells()
+            pending += self.join_lines(L, d)
         plain_block()
         flush()
-        return self.join_br("\n".join(render_block(x) if isinstance(x, tuple) else x for x in out if x is not None), d)
+        return self.join_br("\n".join(x for x in out if x is not None), d)
 
 
 def main():

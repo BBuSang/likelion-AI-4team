@@ -80,12 +80,20 @@ def fill_runs(text, page):
 
 
 def main():
-    T = {r["doc_id"]: r["title"] for r in csv.DictReader(open(DATA / "meta" / "documents.csv"))}
+    import text_store
+    store = text_store.Store()
+    rows = gap_apply(store, before=True)
+    store.save()
+    report(rows)
+
+
+def gap_apply(store, before=False):
+    """글자 간격으로 공백 되살리기 (before: 바꾸기 전 쪽 글을 data/stage/space_gap/before/ 에 남김)"""
+    T = store.T
     (OUT / "before").mkdir(parents=True, exist_ok=True)
     rows = []
     for d in DOCS:
-        tf = DATA / "text_v2" / f"{T[d]}.txt"
-        pages = s40.split_pages(tf.read_text())
+        pages = store.pages(d)
         pdf = pymupdf.open(DATA / "docs" / f"{T[d]}.pdf")
         for p in sorted(pages):
             lines = spaced_lines(pdf[p - 1])
@@ -105,12 +113,15 @@ def main():
                 continue
             if new != old:
                 bf = OUT / "before" / f"{d}_p{p}.txt"
-                if not bf.exists():
+                if before and not bf.exists():
                     bf.write_text(old)
                 pages[p] = new
             rows.append({"doc_id": d, "page": p, "status": "바꿈" if new != old else "그대로", "lines": len(lines), "hit": hit, "miss": miss,
                          "added_spaces": new.count(" ") - old.count(" ")})
-        tf.write_text("".join(f"\n\n=== p.{n} ===\n{t}" for n, t in sorted(pages.items())))
+    return rows
+
+
+def report(rows):
     with open(OUT / "report.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["doc_id", "page", "status", "lines", "hit", "miss", "added_spaces"])
         w.writeheader()
@@ -136,8 +147,9 @@ def llm_fill():
 
     e = dotenv_values(ROOT / ".env")
     cl = OpenAI(api_key=e.get("OPENAI_API_KEY"), base_url=e.get("OPENAI_BASE_URL") or None)
-    T = {r["doc_id"]: r["title"] for r in csv.DictReader(open(DATA / "meta" / "documents.csv"))}
-    texts = {d: (DATA / "text_v2" / f"{T[d]}.txt").read_text() for d in DOCS}
+    import text_store
+    store = text_store.Store()
+    texts = {d: store.text(d) for d in DOCS}
     words = sorted({w for t in texts.values() for w in LONG.findall(t) if "|" not in w and "<" not in w})
     print("한글 12자+ 붙은 낱말", len(words))
     if not words:
@@ -150,7 +162,18 @@ def llm_fill():
     fill = {w: o.strip() for w, o in zip(words, out) if o.strip().replace(" ", "") == w and o.strip() != w}
     json.dump({"words": words, "llm": out, "used": fill}, open(OUT / "llm_fill.json", "w"), ensure_ascii=False, indent=1)
     print("LLM 결과 글자 그대로·띄어쓰기 있음", len(fill), "/", len(words))
-    for d, t in texts.items():
+    llm_apply(store)
+    store.save()
+    for w in words:
+        print(" ", w, "→", fill.get(w, "(그대로)"))
+
+
+def llm_apply(store):
+    """LLM 띄어쓰기 결과(llm_fill.json 'used' — API 는 llm_fill 에서 한 번만)를 글자 그대로인 문서에만"""
+    import json
+    fill = json.load(open(OUT / "llm_fill.json"))["used"]
+    for d in DOCS:
+        t = store.text(d)
         new = t
         for w in sorted(fill, key=len, reverse=True):
             new = new.replace(w, fill[w])
@@ -158,13 +181,13 @@ def llm_fill():
             print("글자 달라짐 — 안 바꿈", d)
             continue
         if new != t:
-            (DATA / "text_v2" / f"{T[d]}.txt").write_text(new)
-    for w in words:
-        print(" ", w, "→", fill.get(w, "(그대로)"))
+            store.set_text(d, new)
 
 
 def names():
+    """LLM 띄어쓰기의 공백마다 붙인 꼴·띄운 꼴을 LLM 보완 전 글에서 세어 고칠 꼴을 정하고(llm_fill.json 'used_names') text_v2 에 반영"""
     import json
+    import text_store
     D = DATA / "stage" / "table_v2" / "text_v2_before_llmfill"
     corp = "\n".join(LONG.sub(" ", p.read_text()) for p in D.glob("*.txt"))   # 붙은 덩어리 자체는 셈에서 뺌
     nm = "\n".join([r["title"] for r in csv.DictReader(open(DATA / "meta" / "documents.csv"))]
@@ -188,20 +211,9 @@ def names():
         adj[w] = out
     j["used_names"] = adj
     json.dump(j, open(OUT / "llm_fill.json", "w"), ensure_ascii=False, indent=1)
-    T = {r["doc_id"]: r["title"] for r in csv.DictReader(open(DATA / "meta" / "documents.csv"))}
-    n = 0
-    for d in DOCS:
-        tf = DATA / "text_v2" / f"{T[d]}.txt"
-        t = tf.read_text()
-        new = t
-        for w in sorted(adj, key=len, reverse=True):
-            new = new.replace(j["used"][w], adj[w])
-        if "".join(KEEP.findall(new)) != "".join(KEEP.findall(t)):
-            print("글자 달라짐 — 안 바꿈", d)
-            continue
-        if new != t:
-            tf.write_text(new)
-            n += 1
+    store = text_store.Store()
+    n = names_apply(store)
+    store.save()
     print("공백 뺀 자리", len(log), "· 바꾼 문서", n)
     for x in log:
         print(" ", x)
@@ -209,17 +221,39 @@ def names():
         print(" ", j["used"][w], "→", adj[w])
 
 
+def names_apply(store):
+    """정해 둔 고칠 꼴(llm_fill.json: LLM 띄운 꼴 'used' → 'used_names')을 글자 그대로인 문서에만 → 바꾼 문서 수"""
+    import json
+    j = json.load(open(OUT / "llm_fill.json"))
+    adj = j["used_names"]
+    n = 0
+    for d in DOCS:
+        t = store.text(d)
+        new = t
+        for w in sorted(adj, key=len, reverse=True):
+            new = new.replace(j["used"][w], adj[w])
+        if "".join(KEEP.findall(new)) != "".join(KEEP.findall(t)):
+            print("글자 달라짐 — 안 바꿈", d)
+            continue
+        if new != t:
+            store.set_text(d, new)
+            n += 1
+    return n
+
+
 NARROW = re.compile(r"[가-힣]{7,}")
 
 
-def narrow():
-    T = {r["doc_id"]: r["title"] for r in csv.DictReader(open(DATA / "meta" / "documents.csv"))}
+def narrow(store=None):
+    import text_store
+    own = store is None
+    if own:
+        store = text_store.Store()
+    T = store.T
     done = 0
     for d in DOCS:
-        tf = DATA / "text_v2" / f"{T[d]}.txt"
-        pages = s40.split_pages(tf.read_text())
+        pages = store.pages(d)
         pdf = pymupdf.open(DATA / "docs" / f"{T[d]}.pdf")
-        changed = False
         for p in sorted(pages):
             S, G = [], []
             for b in pdf[p - 1].get_text("rawdict")["blocks"]:
@@ -246,10 +280,10 @@ def narrow():
                 return out
             new = NARROW.sub(one, pages[p])
             if new != pages[p] and "".join(KEEP.findall(new)) == "".join(KEEP.findall(pages[p])):
-                pages[p], changed = new, True
+                pages[p] = new
                 done += 1
-        if changed:
-            tf.write_text("".join(f"\n\n=== p.{n} ===\n{t}" for n, t in sorted(pages.items())))
+    if own:
+        store.save()
     print("바꾼 쪽", done)
 
 

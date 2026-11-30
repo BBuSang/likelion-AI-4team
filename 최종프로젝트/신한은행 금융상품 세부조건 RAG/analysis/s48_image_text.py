@@ -111,6 +111,15 @@ def run():
 
 
 def build():
+    import text_store
+    store = text_store.Store()
+    rows = apply(store, before=True)
+    store.save()
+    report(rows)
+
+
+def apply(store, before=False):
+    """검사를 통과한 쪽만 그림 속 글자를 넣은 md 로 (before: 바꾸기 전 쪽 글을 data/stage/image_text/before/ 에 남김)"""
     T = titles()
     (STAGE / "before").mkdir(parents=True, exist_ok=True)
     rows = []
@@ -135,13 +144,15 @@ def build():
                      "invented": len(invented), "invented_ex": " ".join(invented[:6]), "added": len(added),
                      "added_ex": " ".join(dict.fromkeys(added))[:150]})
         if ok:
-            tf = DATA / "text_v2" / f"{T[d]}.txt"
-            pages = s40.split_pages(tf.read_text())
+            pages = store.pages(d)
             bf = STAGE / "before" / f"{d}_p{p}.md"
-            if not bf.exists():
+            if before and not bf.exists():
                 bf.write_text(pages[p])
             pages[p] = md.rstrip("\n") + "\n"
-            tf.write_text("".join(f"\n\n=== p.{n} ===\n{t}" for n, t in sorted(pages.items())))
+    return rows
+
+
+def report(rows):
     keys = ["doc_id", "page", "why", "status", "missing", "invented", "added", "invented_ex", "added_ex"]
     with open(STAGE / "report.csv", "w", newline="") as fp:
         w = csv.DictWriter(fp, fieldnames=keys, extrasaction="ignore")

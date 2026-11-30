@@ -34,11 +34,17 @@ FIXES = [
 
 
 def main():
-    T = {r["doc_id"]: r["title"] for r in csv.DictReader(open(DATA / "meta" / "documents.csv"))}
+    import text_store
+    store = text_store.Store()
+    apply(store, before=True)
+    store.save()
+
+
+def apply(store, before=False):
+    """FIXES 를 쪽 글에 (이미 고친 곳은 건너뜀, 글자가 옮겨지기만 했을 때만 반영)"""
     (OUT / "before").mkdir(parents=True, exist_ok=True)
     for d in sorted({f[0] for f in FIXES}):
-        tf = DATA / "text_v2" / f"{T[d]}.txt"
-        pages = s40.split_pages(tf.read_text())
+        pages = dict(store.pages(d))
         old_all = "".join(pages.values())
         n = 0
         for dd, p, a, b in FIXES:
@@ -46,7 +52,7 @@ def main():
                 continue
             if a in pages[p]:
                 bf = OUT / "before" / f"{d}_p{p}.txt"
-                if not bf.exists():
+                if before and not bf.exists():
                     bf.write_text(pages[p])
                 pages[p] = pages[p].replace(a, b, 1)
                 n += 1
@@ -58,7 +64,7 @@ def main():
         moved = sorted("".join(KEEP.findall(new_all))) == sorted("".join(KEEP.findall(old_all)))
         print(d, "고친 곳", n, "· 글자 그대로(순서 무관)", moved)
         if n and moved:
-            tf.write_text("".join(f"\n\n=== p.{k} ===\n{t}" for k, t in sorted(pages.items())))
+            store.pages(d).update(pages)
 
 
 if __name__ == "__main__":

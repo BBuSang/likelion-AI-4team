@@ -15,6 +15,9 @@ import shutil
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import text_store  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 OUT = DATA / "stage" / "ocr_review"
@@ -35,11 +38,10 @@ EDITS = [
     ("D062", "이 추가약정서 사본을 확실히 수령하고, 주요 내용에 대하여 충분히 설명을 듣고  \n이해하였습니다.\n\n본 인 인",
      "| 이 추가약정서 사본을 확실히 수령하고, 주요 내용에 대하여 충분히 설명을 듣고 이해하였습니다. | 본 인 | 인 |\n|---|---|---|",
      "3쪽 추가약정서 수령 확인란 → 표"),
-    # 그래프 (사용자 결정 2026-11-26: 뜻 없는 그래프 글은 뺌 — 적금 계단 그래프는 s2 graph_labels)
-    #  계단 그래프 라벨이 화살표로 한 줄에 붙어 s2 규칙이 못 잡은 곳
+    # 그래프 (사용자 결정 2026-11-26: 뜻 없는 그래프 글은 뺌 — 적금 계단 그래프는 s2 graph_labels, D149 한 줄 라벨도 s2)
+    #  계단 그래프 라벨·축이 화살표·표 기호와 섞여 s2 규칙으로 잡기 어려운 곳 (이 문서만의 모양)
     ("D013", "\n\n만기일 당시 일반정기예금 약정기간에 해당하는 만기지급식 고시이자율1/2 (단, 최저금리 0.10%) → 만기일 | 1개월\n만기일 당시 일반정기예금 약정기간에  해당하는 만기지급식 고시이자율1/4 (단, 최저금리 0.10%) → 6개월\n연 0.10% → 6개월초과\n\n만기이자 산출근거",
      "\n\n만기이자 산출근거", "만기후 이자율 계단 그래프 라벨"),
-    ("D149", "\n\n연 0.10% → 신규일 → 1개월 → 3개월 → 6개월 → 9개월 → 11개월 → 만기일\n", "\n", "중도해지이자 계단 그래프 라벨"),
     #  ELD 수익구조 그래프 라벨: 바로 위 수익구조 설명의 숫자를 되풀이 → 뺌
     ("D079", "\n\n연 5.35%  \n참여율 7.00%  \n25%  \n연 3.60%  \n25%  \n연 3.60%  \n연 3.60%\n\n가입대상", "\n\n가입대상", "ELD 수익구조 그래프 라벨"),
     ("D080", "\n\n연 3.88%  \n연 3.67%  \n참여율 2.10%  \n10%\n\n가입대상", "\n\n가입대상", "ELD 수익구조 그래프 라벨"),
@@ -56,43 +58,44 @@ EDITS = [
 K = re.compile(r"[0-9A-Za-z가-힣]")
 
 
-def pages(t):
-    """쪽 글 (s40 과 같은 쪽 표시: 빈 줄 + '=== p.N ===')"""
-    parts = re.split(r"\n\n=== p\.(\d+) ===\n", t)
-    return {int(parts[i]): parts[i + 1] for i in range(1, len(parts), 2)}
-
-
 def main():
-    T = {r["doc_id"]: r["title"] for r in csv.DictReader(open(DATA / "meta" / "documents.csv"))}
+    store = text_store.Store()
+    apply(store, before=True)
+    store.save()
+    survey_format()
+
+
+def apply(store, before=False):
+    """D238 고친 OCR 글로 바꿈 + EDITS (이미 바꾼 곳은 건너뜀, before: 바꾸기 전 문서 글을 data/stage/ocr_review/before/ 에)"""
+    T = store.T
     (OUT / "before").mkdir(parents=True, exist_ok=True)
+
+    def keep(d):
+        bf = OUT / "before" / f"{T[d]}.txt"
+        if before and not bf.exists():
+            bf.write_text(store.text(d))
     for d, src in DOCS.items():
-        tf = DATA / "text_v2" / f"{T[d]}.txt"
-        old, new = tf.read_text(), src.read_text()
+        old, new = store.text(d), src.read_text()
         if old == new:
             print(d, "이미 바꿈")
             continue
-        bf = OUT / "before" / tf.name
-        if not bf.exists():
-            shutil.copy(tf, bf)
-        po, pn = pages(old), pages(new)
+        keep(d)
+        po, pn = text_store.split_pages(old), text_store.split_pages(new)
         if sorted(po) != sorted(pn):
             sys.exit(f"{d} 쪽 수가 다름 {len(po)} → {len(pn)}")
         for p in sorted(po):
             a, b = len(K.findall(po[p])), len(K.findall(pn[p]))
             print(f"  {d} p.{p:<2} 글자 {a} → {b} ({b - a:+d})")
-        tf.write_text(new)
-        print(d, "바꿈 →", tf.name)
+        store.set_text(d, new)
+        print(d, "바꿈")
     for d in sorted({e[0] for e in EDITS}):
-        tf = DATA / "text_v2" / f"{T[d]}.txt"
-        t = tf.read_text()
+        t = store.text(d)
         n = 0
         for dd, a, b, why in EDITS:
             if dd != d:
                 continue
             if t.count(a) == 1:
-                bf = OUT / "before" / tf.name
-                if not bf.exists():
-                    shutil.copy(tf, bf)
+                keep(d)
                 t = t.replace(a, b)
                 n += 1
             elif b in t:
@@ -100,9 +103,12 @@ def main():
             else:
                 print("  못 찾음", d, a[:40])
         if n:
-            tf.write_text(t)
+            store.set_text(d, t)
         print(d, "표 손질", n)
-    # 문서 형식: 형식 조사(survey_formats)는 처음 OCR 글(data/text)로 해서 '구분' 줄을 못 찾아 other → 고친 글은 다른 상품설명서와 같은 표형
+
+
+def survey_format():
+    """문서 형식: 형식 조사(survey_formats)는 처음 OCR 글(data/text)로 해서 '구분' 줄을 못 찾아 other → 고친 글은 다른 상품설명서와 같은 표형"""
     sp = DATA / "meta" / "doc_survey.csv"
     rows = list(csv.DictReader(open(sp)))
     ch = [r["doc_id"] for r in rows if r["doc_id"] in FORMAT and r["format"] != FORMAT[r["doc_id"]]]

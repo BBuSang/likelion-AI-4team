@@ -1,5 +1,5 @@
-"""표 재추출 적용: 옛 섹션·공통 조항 번호 → 새 번호 이전 (평가 정답·LLM 추출 근거)
-옛 = data/backup_pre_table_v2 (재추출 전), 새 = data/runs/table_v2/data (재추출 후, 적용 전 작업 폴더)
+"""정답 번호 이전: 검색용 글이 바뀌어 섹션을 다시 만든 뒤, 옛 섹션·공통 조항 번호 → 새 번호 (평가 정답·LLM 추출 근거)
+옛 = 적용 전 백업 폴더, 새 = 지금 data (s2~s7 을 다시 돌린 뒤)
 섹션 이전 (같은 문서 안, 공백·표 기호 무시)
   exact  옛 섹션 글이 새 섹션 하나에 통째로 들어 있음
   best   새 섹션 하나가 옛 글 4글자 조각의 80% 이상을 담음 (표가 md로 바뀌며 순서만 달라짐)
@@ -7,9 +7,12 @@
   weak   위에 안 걸림 → 가장 많이 담은 새 섹션 하나 (사람 확인 대상으로 표시)
 조항 이전: 옛 공통 조항 글을 가장 많이 담은 새 공통 조항 (80% 이상), 없으면 섹션 정답으로 바꿈
 사용
-  python analysis/s43_table_migrate.py map       # 이전표·요약만 (data/meta/table_v2_section_map.csv, table_v2_clause_map.csv)
+  python analysis/s43_table_migrate.py all <적용 전 백업 폴더> <이름>   # 아래 넷을 차례로 (보통 이것만)
+    예: all data/backup_pre_format_fix/before_fix_rest fix_rest
+  하나씩 (MIGRATE_OLD·MIGRATE_NEW·MIGRATE_NAME 환경변수로 폴더·이름, 기본은 처음 1차 재추출 때 값)
+  python analysis/s43_table_migrate.py map       # 이전표·요약만 (data/stage/migrate/maps/<이름>/section_map.csv·clause_map.csv)
   python analysis/s43_table_migrate.py eval      # data/eval/*.jsonl 정답 번호 바꿈 (원본은 백업에)
-  python analysis/s43_table_migrate.py extract   # data/extract/full/*.json section_seq 바꿈 (원본은 백업에)
+  python analysis/s43_table_migrate.py extract   # data/extract/full/*.json section_seq 바꿈 (옛 번호는 data/stage/migrate/extract_seq_history.json 에 vN 으로)
   python analysis/s43_table_migrate.py evidence  # eval 뒤 점검: 옮긴 정답이 근거 문장을 잃은 경우 근거 문장을 담은 섹션으로
 """
 import collections
@@ -22,10 +25,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
-# 기본은 1차 재추출(옛 = 적용 전 백업, 새 = 작업 사본). 2차(s44)는 작업 사본 안에서 MIGRATE_OLD=<적용 중인 data> 로 실행
+# 기본은 1차 재추출 때 값(옛 = 적용 전 백업, 새 = 그때 작업 사본). 'all' 은 옛 = 인자, 새 = 지금 data
 import os  # noqa: E402
 OLD = Path(os.environ.get("MIGRATE_OLD") or DATA / "backup_pre_table_v2")
 NEW = Path(os.environ.get("MIGRATE_NEW") or DATA / "runs" / "table_v2" / "data")
+NAME = os.environ.get("MIGRATE_NAME") or "table_v2"
+MIG = DATA / "stage" / "migrate"
+HIST = MIG / "extract_seq_history.json"
+
+
+def maps_dir():
+    return MIG / "maps" / NAME
 STRIP = re.compile(r"[\s|·ㆍ•\-‧∙⋅]")
 
 
@@ -81,20 +91,21 @@ def build_maps():
 
 def load_maps():
     smap = {(r["doc_id"], int(r["old_seq"])): (r["how"], [int(x) for x in r["new_seqs"].split()] if r["new_seqs"] else [])
-            for r in csv.DictReader(open(DATA / "meta" / "table_v2_section_map.csv"))}
+            for r in csv.DictReader(open(maps_dir() / "section_map.csv"))}
     cmap = {int(r["old_clause_id"]): (int(r["new_clause_id"]) if r["new_clause_id"] else None)
-            for r in csv.DictReader(open(DATA / "meta" / "table_v2_clause_map.csv"))}
+            for r in csv.DictReader(open(maps_dir() / "clause_map.csv"))}
     return smap, cmap
 
 
 def do_map():
     smap, cmap = build_maps()
-    with open(DATA / "meta" / "table_v2_section_map.csv", "w", newline="") as f:
+    maps_dir().mkdir(parents=True, exist_ok=True)
+    with open(maps_dir() / "section_map.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["doc_id", "old_seq", "how", "new_seqs"])
         for (d, q), (how, ns) in sorted(smap.items()):
             w.writerow([d, q, how, " ".join(map(str, ns))])
-    with open(DATA / "meta" / "table_v2_clause_map.csv", "w", newline="") as f:
+    with open(maps_dir() / "clause_map.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["old_clause_id", "new_clause_id"])
         for k, v in sorted(cmap.items()):
@@ -187,13 +198,19 @@ def do_extract():
     new = sections(NEW)
     smap, _ = load_maps()
     stat = collections.Counter()
+    hist = json.load(open(HIST))
+    vs = [int(k[1:]) for fh in hist["files"].values() for rows in fh.values() for r in rows for k in r]
+    ver = f"v{max(vs, default=0) + 1}"                       # 이번 이전 바로 전 번호의 이름
     for f in sorted(glob.glob(str(DATA / "extract" / "full" / "*.json"))):
         d = json.load(open(f))
         e = d.get("extraction") or {}
         did = d["doc_id"]
         secs = [(q, t) for (dd, q), t in new.items() if dd == did]
+        fh = hist["files"].setdefault(Path(f).name, {})
         for k in ("rates", "fees", "benefits"):
-            for it in e.get(k) or []:
+            if e.get(k):
+                fh.setdefault(k, [{} for _ in e[k]])
+            for i, it in enumerate(e.get(k) or []):
                 st = norm(it.get("source_text"))
                 hit = [q for q, t in secs if st and st in t]
                 if not hit:
@@ -207,10 +224,11 @@ def do_extract():
                     hit = smap.get((did, it["section_seq"]), ("", []))[1][:1]
                 stat[how if hit else "lost"] += 1
                 if hit:
-                    it[os.environ.get("MIGRATE_KEEP", "section_seq_v1")] = it["section_seq"]
+                    fh[k][i][ver] = it["section_seq"]
                     it["section_seq"] = hit[0]
         json.dump(d, open(f, "w"), ensure_ascii=False, indent=1)
-    print(dict(stat))
+    json.dump(hist, open(HIST, "w"), ensure_ascii=False, indent=1)
+    print(dict(stat), "옛 번호", ver)
 
 
 def do_evidence():
@@ -254,5 +272,19 @@ def do_evidence():
     print("근거 문장 기준으로 바꾼 정답", len(fixed), fixed)
 
 
+def do_all(old, name):
+    """적용 전 백업(old) → 지금 data 로 이전표 → 평가 정답 → 추출 근거 → 근거 문장 점검"""
+    global OLD, NEW, NAME
+    OLD, NEW, NAME = Path(old).resolve(), DATA, name
+    if (maps_dir() / "section_map.csv").exists():
+        sys.exit(f"이미 있는 이름: {maps_dir()} (다른 이름으로)")
+    for step in (do_map, do_eval, do_extract, do_evidence):
+        print(f"[{step.__name__[3:]}]", flush=True)
+        step()
+
+
 if __name__ == "__main__":
-    {"map": do_map, "eval": do_eval, "extract": do_extract, "evidence": do_evidence}[sys.argv[1]]()
+    if sys.argv[1] == "all":
+        do_all(sys.argv[2], sys.argv[3])
+    else:
+        {"map": do_map, "eval": do_eval, "extract": do_extract, "evidence": do_evidence}[sys.argv[1]]()

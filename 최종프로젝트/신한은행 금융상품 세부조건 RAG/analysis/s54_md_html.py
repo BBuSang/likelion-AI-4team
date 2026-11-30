@@ -8,7 +8,7 @@
      - 머리글에서 칸 다음이 빈 칸이면(또는 같은 글이 반복되면) colspan ('구분 | 금리우대 항목 |  |' · '구분 | 구분 | 우대율')
      - 서식(서명란 등) 빈 칸은 그 행 오른쪽에 내용이 없어 병합하지 않음
 사용: from s54_md_html import md_to_html, convert_text
-      python analysis/s54_md_html.py   # 표 목록 data/stage/table_html/tables.csv + 화면용 표 목록 data/display/html_tables_all.json
+      python analysis/s54_md_html.py   # 표 목록 data/stage/table_html/tables.csv (표마다 어느 길로 HTML 이 됐는지)
 """
 import html as _html
 import json
@@ -224,13 +224,9 @@ MANUAL = {}
 
 
 def load_known(doc_id):
-    """(글자열 열쇠, HTML) — 수동 HTML 먼저, 그다음 s46 화면용 HTML"""
-    out = []
-    for f in ("table_html_manual.json", "html_tables.json"):
-        p = DATA / "display" / f
-        if p.exists():
-            out += [tuple(x) for x in json.load(open(p)).get(doc_id, [])]
-    return out
+    """(글자열 열쇠, HTML) — s46 화면용 HTML"""
+    p = DATA / "display" / "html_tables.json"
+    return [tuple(x) for x in json.load(open(p)).get(doc_id, [])] if p.exists() else []
 
 
 def init():
@@ -321,19 +317,6 @@ def main():
         w.writerows(rows)
     from collections import Counter
     print("md 표", len(rows), Counter(r["src"] for r in rows))
-    # 화면용 표 목록: s46 목록(md 표·'항목 줄 + 내용 줄' 2열 표) + 나머지 md 표 전부 → html_tables_all.json
-    allt = {d: [list(x) for x in v] for d, v in json.load(open(DATA / "display" / "html_tables.json")).items()}
-    for r in rows:
-        key = norm("\n".join(r["md"]))
-        lst = allt.setdefault(r["doc_id"], [])
-        if r["src"] != "known" and all(k != key for k, _ in lst):
-            lst.append([key, r["html"]])
-        elif r["src"] == "manual":
-            for x in lst:
-                if x[0] == key:
-                    x[1] = r["html"]
-    json.dump(allt, open(DATA / "display" / "html_tables_all.json", "w"), ensure_ascii=False)
-    print("화면용 표", sum(len(v) for v in allt.values()))
 
 
 if __name__ == "__main__":

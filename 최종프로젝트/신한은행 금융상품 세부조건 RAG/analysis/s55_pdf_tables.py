@@ -1,7 +1,7 @@
 """PDF 칸 선으로 표 만들기 (API 없음) — 재추출 때 표로 안 잡혀 줄글로 풀린 작은 표 (원문 대조 s52/표 대조 data/stage/table_audit/pdf_tables.csv)
 1) PyMuPDF find_tables 로 칸 좌표를 읽어 행·열 경계를 만들고 칸마다 rowspan·colspan 을 셈 (합쳐진 칸 = 여러 행·열에 걸친 칸 상자)
 2) 쪽 글(data/text_v2)에서 그 표 글자(한글·숫자·영문)와 글자가 정확히 같은(순서 무관, 더하거나 빠진 글자 0) 연속된 줄 묶음을 찾아
-   md 표로 바꿈 (검색·LLM 글), 병합 칸이 있는 표는 HTML 을 data/display/table_pdf_html.json 에 둠 → s54 가 청크 본문을 그 HTML 로
+   md 표로 바꿈 (검색·LLM 글). 화면·청크 본문 HTML 은 s54 가 이 md 표에서 만듦
    못 찾거나 글자가 다르면 바꾸지 않음 (report.csv 에 이유)
 대상에서 뺌: 칸 글이 긴 본문 틀(구분/내용, 칸 평균 35자 넘음), 상품설명서 틀(첫 열이 섹션 이름 '가입대상'·'계약기간' 등 — 표로 합치면
       검색 단위인 섹션이 바뀜), 이미 md 표로 들어간 표
@@ -9,16 +9,14 @@
 사용: python analysis/s55_pdf_tables.py [apply]   → data/stage/pdf_tables/report.csv (apply 없으면 바꾸지 않고 보고만)
 """
 import csv
-import json
 import re
 import sys
 import unicodedata
 from collections import Counter
 from pathlib import Path
 
-import pymupdf
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pdf_cache  # noqa: E402
 import s40_table_extract as s40  # noqa: E402
 import s54_md_html as s54  # noqa: E402
 
@@ -178,19 +176,31 @@ def candidates():
 
 
 def main(apply=False):
-    T = {r["doc_id"]: r for r in csv.DictReader(open(DATA / "meta" / "documents.csv"))}
+    import text_store
+    store = text_store.Store()
+    rep = apply_tables(store, change=apply)
+    if apply:
+        store.save()
     OUT.mkdir(parents=True, exist_ok=True)
-    hp = DATA / "display" / "table_pdf_html.json"
-    html = json.load(open(hp)) if hp.exists() else {}
-    rep, by_doc = [], {}
+    with open(OUT / "report.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["doc_id", "page", "t", "size", "merged", "first", "status", "lines"])
+        w.writeheader()
+        w.writerows(rep)
+    print(Counter(r["status"] for r in rep), "· 바꾼 표 중 병합 칸", sum(1 for r in rep if r["status"] == "바꿈" and r["merged"]))
+
+
+def apply_tables(store, change=True):
+    """대상 쪽의 줄글로 풀린 작은 표 → md 표 (change=False 면 보고만) → 보고 행"""
+    T = {r["doc_id"]: r for r in csv.DictReader(open(DATA / "meta" / "documents.csv"))}
+    rep = []
     for d, p in candidates():
-        tf = DATA / "text_v2" / f"{T[d]['title']}.txt"
-        pages = by_doc.setdefault(d, (tf, s40.split_pages(tf.read_text())))[1]
-        pg = pymupdf.open(DATA / "docs" / T[d]["file"])[p - 1]
-        for ti, tb in enumerate(pg.find_tables().tables):
-            if tb.row_count < 2:
+        pages = store.pages(d)
+        for ti, tb in enumerate(pdf_cache.tables(DATA / "docs" / T[d]["file"], p)):   # find_tables·칸 계산은 캐시 (s56·s57 과 같이 씀)
+            if tb["row_count"] < 2:
                 continue
-            g, span = grid(tb)
+            if tb["grid"] is None:
+                raise RuntimeError(f"{d} p.{p} 표 {ti}: 칸 계산 실패")
+            g, span = tb["grid"], tb["span"]
             cells = [c for r in g for c in r if c]
             if len(g[0]) < 2 or len(cells) < 4:
                 continue
@@ -228,21 +238,10 @@ def main(apply=False):
             g = g2
             md = to_md(g, span)
             rep.append({**row, "status": "바꿈", "lines": hit[1] - hit[0]})
-            if apply:
+            if change:
                 a, b = hit
                 pages[p] = "\n".join(lines[:a] + [""] + md + [""] + lines[b:])
-                h = s54.render(g, span, 1)[0]
-                if row["merged"]:
-                    html.setdefault(d, []).append([s54.norm("".join(md)), h])
-    if apply:
-        for d, (tf, pages) in by_doc.items():
-            tf.write_text("".join(f"\n\n=== p.{n} ===\n{t}" for n, t in sorted(pages.items())))
-        json.dump(html, open(hp, "w"), ensure_ascii=False)
-    with open(OUT / "report.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["doc_id", "page", "t", "size", "merged", "first", "status", "lines"])
-        w.writeheader()
-        w.writerows(rep)
-    print(Counter(r["status"] for r in rep), "· 바꾼 표 중 병합 칸", sum(1 for r in rep if r["status"] == "바꿈" and r["merged"]))
+    return rep
 
 
 if __name__ == "__main__":

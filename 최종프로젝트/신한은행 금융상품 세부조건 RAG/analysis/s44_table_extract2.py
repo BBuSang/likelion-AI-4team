@@ -90,15 +90,15 @@ def run():
         list(ex.map(one, todo))
 
 
-def build():
-    rows, by_doc = [], collections.defaultdict(list)
+def apply(store, rows=None):
+    """2차 대상 쪽(targets2.csv) md 가 검사를 통과하면 그 쪽을 md 로"""
+    rows = [] if rows is None else rows
+    by_doc = collections.defaultdict(list)
     for d, title, pn in load_targets():
         by_doc[(d, title)].append(pn)
     for (d, title), pns in sorted(by_doc.items()):
-        f = DATA / "text_v2" / f"{title}.txt"
-        pages = s40.split_pages(f.read_text())
+        pages = store.pages(d)
         doc = pymupdf.open(DATA / "docs" / f"{title}.pdf")
-        changed = False
         for pn in sorted(pns):
             mf = PAGES / f"{d}_p{pn}.md"
             if not mf.exists():
@@ -110,9 +110,14 @@ def build():
             rows.append({"doc_id": d, "page": pn, "status": "통과" if ok else "불통과", **c})
             if ok:
                 pages[pn] = md.rstrip("\n") + "\n"
-                changed = True
-        if changed:
-            f.write_text("".join(f"\n\n=== p.{n} ===\n{t}" for n, t in sorted(pages.items())))
+    return rows
+
+
+def build():
+    import text_store
+    store = text_store.Store()
+    rows = apply(store)
+    store.save()
     keys = ["doc_id", "page", "status", "missing", "invented", "extra", "missing_ex", "invented_ex"]
     with open(STAGE / "report2.csv", "w", newline="") as fp:
         w = csv.DictWriter(fp, fieldnames=keys, extrasaction="ignore")
@@ -139,19 +144,24 @@ def norm_tables(md):
     return "\n".join(L)
 
 
+def pipes_apply(store):
+    """모든 문서에서 앞뒤 '|' 없는 md 표를 감쌈 (글자는 그대로, '|' 만 더함) → 바꾼 (문서, 쪽)"""
+    ch = []
+    for d in store.T:
+        pages = store.pages(d)
+        for p, t in pages.items():
+            n = norm_tables(t)
+            if n != t:
+                pages[p] = n
+                ch.append((d, p))
+    return ch
+
+
 def pipes():
-    """data/text_v2 전체에서 앞뒤 '|' 없는 md 표를 감쌈 (글자는 그대로, '|' 만 더함)"""
-    n_files = n_pages = 0
-    for f in sorted((DATA / "text_v2").glob("*.txt")):
-        pages = s40.split_pages(f.read_text())
-        new = {p: norm_tables(t) for p, t in pages.items()}
-        ch = [p for p in pages if new[p] != pages[p]]
-        if ch:
-            f.write_text("".join(f"\n\n=== p.{n} ===\n{t}" for n, t in sorted(new.items())))
-            n_files += 1
-            n_pages += len(ch)
-            print(f"  {f.stem}: 쪽 {ch}")
-    print(f"'|' 감싼 쪽 {n_pages} · 문서 {n_files}")
+    import text_store
+    store = text_store.Store()
+    ch = pipes_apply(store)
+    print(f"'|' 감싼 쪽 {len(ch)} · 문서 {store.save()}")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@
   2) 지어낸 낱말 0: md 의 낱말(공백·표 기호로 나눔)이 모두 원문(공백 없앤 글)에 들어 있어야 함 → 순서 바꿈·머리글 풀어 쓰기·중복은 허용
 사용
   python analysis/s40_table_extract.py run      # API 호출 (이미 뽑은 쪽은 건너뜀)
-  python analysis/s40_table_extract.py build    # 검사 + data/text_v2 생성 + 보고서
+  python analysis/s40_table_extract.py build    # 검사 + 보고서 (data/text_v2 는 s59_text_build.py apply 로 — 이 단계만 다시 쓰면 뒤 단계 고침이 지워짐)
 출력: data/stage/table_v2/pages/{doc_id}_p{쪽}.md, data/stage/table_v2/report.csv, data/text_v2/{파일명}.txt
 원본 data/text 는 건드리지 않음
 """
@@ -23,6 +23,7 @@ import pymupdf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import s39_table_trial as trial  # noqa: E402
+import text_store  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -100,20 +101,14 @@ def check(src: str, md: str) -> dict:
             "extra": sum((o_chars - s_chars).values())}
 
 
-def split_pages(text: str) -> dict[int, str]:
-    parts = re.split(r"\n\n=== p\.(\d+) ===\n", text)
-    return {int(parts[i]): parts[i + 1] for i in range(1, len(parts), 2)}
+split_pages = text_store.split_pages   # s45·s46 이 s40.split_pages 로 씀
 
 
-def build():
-    TEXT_V2.mkdir(parents=True, exist_ok=True)
-    tg = collections.defaultdict(set)
-    for doc_id, _, pn in targets():
-        tg[doc_id].add(pn)
-    rows = []
+def apply(store, tg, rows=None):
+    """쪽 md 가 검사(빠진 글자 0 · 원문에 없는 낱말 0)를 통과하면 그 쪽을 md 로 (tg: doc_id → 대상 쪽)"""
+    rows = [] if rows is None else rows
     for r in docs():
-        src_file = TEXT / f"{r['title']}.txt"
-        pages = split_pages(src_file.read_text())
+        pages = store.pages(r["doc_id"])
         doc = pymupdf.open(DATA / "docs" / f"{r['title']}.pdf")
         for pn in sorted(tg.get(r["doc_id"], ())):
             f = PAGES / f"{r['doc_id']}_p{pn}.md"
@@ -126,14 +121,30 @@ def build():
             rows.append({"doc_id": r["doc_id"], "page": pn, "status": "통과" if ok else "불통과", **c})
             if ok:
                 pages[pn] = md.rstrip("\n") + "\n"
-        (TEXT_V2 / src_file.name).write_text("".join(f"\n\n=== p.{n} ===\n{t}" for n, t in sorted(pages.items())))
+    return rows
+
+
+def report_targets():
+    """마지막 build 의 대상 쪽 (report.csv) — 대상 고르기(targets)는 그때 청크 기준이라 다시 만들 때는 기록을 씀"""
+    tg = collections.defaultdict(set)
+    for r in csv.DictReader(open(STAGE / "report.csv")):
+        tg[r["doc_id"]].add(int(r["page"]))
+    return tg
+
+
+def build():
+    tg = collections.defaultdict(set)
+    for doc_id, _, pn in targets():
+        tg[doc_id].add(pn)
+    store = text_store.Store(TEXT)
+    rows = apply(store, tg)                       # 검사·보고만 — text_v2 는 s59_text_build (뒤 단계 고침까지 순서대로 다시 만듦)
     keys = ["doc_id", "page", "status", "missing", "invented", "extra", "missing_ex", "invented_ex"]
     with open(STAGE / "report.csv", "w", newline="") as fp:
         w = csv.DictWriter(fp, fieldnames=keys, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
     cnt = collections.Counter(x["status"] for x in rows)
-    print(f"대상 {len(rows)}쪽: {dict(cnt)}  문서 {len(tg)}개  → {TEXT_V2}")
+    print(f"대상 {len(rows)}쪽: {dict(cnt)}  문서 {len(tg)}개  (text_v2 반영은 s59_text_build.py apply)")
 
 
 if __name__ == "__main__":

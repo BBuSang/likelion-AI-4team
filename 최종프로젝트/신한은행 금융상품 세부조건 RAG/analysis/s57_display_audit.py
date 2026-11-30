@@ -13,7 +13,8 @@ import sys
 import unicodedata
 from pathlib import Path
 
-import pymupdf
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pdf_cache  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -52,15 +53,15 @@ def main():
                 bp[s["doc_id"]] += "|" + k(s["text"])
     rows, res = [], collections.Counter()
     for d, r in docs.items():
-        pdf = pymupdf.open(DATA / "docs" / r["file"])
-        for pn, pg in enumerate(pdf, 1):
+        f = DATA / "docs" / r["file"]
+        for pn in range(1, pdf_cache.page_count(f) + 1):
             if role.get((d, pn)) != "body":
                 continue
-            for ti, tb in enumerate(pg.find_tables().tables):
-                ex = tb.extract()
+            for ti, tb in enumerate(pdf_cache.tables(f, pn)):     # find_tables 는 캐시 (s55·s56 과 같이 씀)
+                ex = tb["extract"]
                 raw = [c for row in ex for c in row if c and k(c)]
                 cells = [k(c) for c in raw]
-                if len(cells) < 4 or tb.row_count < 2 or tb.col_count < 2:
+                if len(cells) < 4 or tb["row_count"] < 2 or tb["col_count"] < 2:
                     continue
                 n = len(cells)
 
@@ -77,7 +78,7 @@ def main():
                 ib = sum(1 for c in raw if not inside(c, tab[d]) and inside(c, bp[d]))
                 kind = "표로 보임" if it >= 0.8 * n else "표 + 정형 문구" if it + ib >= 0.8 * n else "일부 표" if it >= 0.3 * n else "표 아님"
                 res[kind] += 1
-                rows.append({"doc_id": d, "page": pn, "t": ti, "size": f"{tb.row_count}x{tb.col_count}", "cells": n, "in_table": it,
+                rows.append({"doc_id": d, "page": pn, "t": ti, "size": f"{tb['row_count']}x{tb['col_count']}", "cells": n, "in_table": it,
                              "in_boiler": ib, "kind": kind, "first": " / ".join((x or "").replace("\n", " ")[:14] for x in ex[0])[:70]})
     (DATA / "stage" / "display").mkdir(parents=True, exist_ok=True)
     with open(DATA / "stage" / "display" / "pdf_table_cover.csv", "w", newline="") as f:
