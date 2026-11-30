@@ -37,6 +37,31 @@ def test_address_before_card_field_kept():
     assert ("address", "서울 종로구 사직로 11") in labels(t, [sp(t, "서울 종로구 사직로 11", "address")])
 
 
+def test_product_name_in_quotes_is_not_name():
+    t = "※ '새봄 한결 플러스' 카드 소지자는 면제\n고객명: '김새봄' 님\n문의하신 '가온' 상품"
+    spans = [sp(t, "새봄"), sp(t, "김새봄"), sp(t, "가온")]  # 따옴표 안이 이름 하나뿐이면 남김
+    assert [x for x in labels(t, spans) if x[0] == "person"] == [("person", "김새봄"), ("person", "가온")]
+
+
+def test_likely_fp_marked_but_kept(monkeypatch):
+    """규칙만 잡고 모델이 거의 확실히 아니라고 본 이름 → 가리기는 그대로, 검수 표시에 likely_fp"""
+    t = "내선번호 3043번\n고객 독고다율 요청\n배송지 님께"
+    sel = [sp(t, "선번호"), sp(t, "독고다율"), sp(t, "배송지")]
+
+    class Det:
+        def detect_detailed(self, text):
+            probs = [(s["start"], s["end"], True, {"person": 0.0002}) for s in sel]
+            return {"spans": sel, "rules": sel, "model": [], "extra": [], "probs": probs}
+
+    monkeypatch.setattr(p, "_get_detector", lambda: Det())
+    out = {t[s["start"]:s["end"]]: s for s in p.detect_scored(t)["spans"]}
+    assert set(out) == {"선번호", "독고다율", "배송지"}  # 지우지 않음
+    assert out["선번호"].get("likely_fp") and out["독고다율"].get("likely_fp")
+    assert not out["배송지"].get("likely_fp")  # 뒤에 '님' → 이름일 수 있음
+    assert p.review_flag(out["선번호"])["likely_fp"] is True
+    assert "likely_fp" not in p.review_flag(out["배송지"])
+
+
 def test_title_inside_name_span_trimmed():
     t = "| 염상람 과장 | 변혁 사원 |\n1. 고객: 육나연 님"
     assert labels(t, [sp(t, "변혁 사원"), sp(t, "육나연 님")]) == [("person", "변혁"), ("person", "육나연")]
