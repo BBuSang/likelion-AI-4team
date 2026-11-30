@@ -9,6 +9,7 @@ import com.saebom.backend.entity.UserStatus;
 import com.saebom.backend.exception.ApiException;
 import com.saebom.backend.repository.PositionRepository;
 import com.saebom.backend.repository.TeamRepository;
+import com.saebom.backend.repository.UserAvatarUploadRepository;
 import com.saebom.backend.repository.UserRepository;
 import com.saebom.backend.security.UD;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,7 @@ public class UserService implements UserDetailsService {
     private final PositionRepository positionRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailVerificationService emailVerification;
+    private final UserAvatarUploadRepository avatarUploads;
 
     public static String normalizeEmail(String email) {
         return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
@@ -104,18 +106,25 @@ public class UserService implements UserDetailsService {
             "a1.jpg", "a2.jpg", "a3.jpg", "a4.JPG", "a5.svg", "a6.svg", "a7.svg", "a8.svg");
 
     /**
-     * 프로필 이미지 바꾸기. avatar 가 null 이면 기본(이름 첫 글자)으로 (확대·위치도 지움).
+     * 프로필 이미지 바꾸기. avatar 는 AVATARS 중 하나이거나, 내가 직접 올린 사진의 토큰(AvatarUploadService).
+     * avatar 가 null 이면 기본(이름 첫 글자)으로 (확대·위치도 지움).
      * zoom: 확대 % (100~300), x·y: 보이는 위치 % (0~100, 50 이 가운데). 비우면 100·50·50
      */
     @Transactional
     public User changeAvatar(Long userId, String avatar, Integer zoom, Integer x, Integer y) {
-        if (avatar != null && !AVATARS.contains(avatar)) throw ApiException.badRequest("목록에 있는 이미지를 골라 주세요.");
+        if (avatar != null && !AVATARS.contains(avatar) && !isMyUpload(userId, avatar)) {
+            throw ApiException.badRequest("목록에 있는 이미지나 내가 올린 사진을 골라 주세요.");
+        }
         User u = userRepository.findById(userId).orElseThrow(() -> ApiException.notFound("사용자 없음"));
         u.setAvatar(avatar);
         u.setAvatarZoom(avatar == null ? null : zoom);
         u.setAvatarX(avatar == null ? null : x);
         u.setAvatarY(avatar == null ? null : y);
         return u;
+    }
+
+    private boolean isMyUpload(Long userId, String token) {
+        return avatarUploads.findById(userId).map(r -> r.getToken().equals(token)).orElse(false);
     }
 
     /** 이메일 인증(RESET)을 마친 뒤 새 비밀번호. 인증 소진과 저장은 같은 트랜잭션 */

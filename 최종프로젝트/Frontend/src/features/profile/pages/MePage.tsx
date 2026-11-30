@@ -1,14 +1,16 @@
 // 마이페이지: 내 정보(DB 값), 비밀번호 바꾸기, 내 실명 보기 기록
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent } from 'react';
-import { Pencil } from 'lucide-react';
+import axios from 'axios';
+import { ImagePlus, Pencil, Trash2 } from 'lucide-react';
 import apiClient from '@/shared/api/client';
 import * as authApi from '@/features/auth/api/auth.api';
 import type { UserResponse } from '@/features/auth/types/auth.types';
 import { errMsg, fmtTime } from '@/shared/utils/error';
 import { useAuth } from '@/shared/contexts/AuthContext';
 import Avatar from '@/shared/components/Avatar';
-import { AVATARS } from '@/shared/utils/avatar';
+import ConfirmDialog from '@/shared/components/ConfirmDialog';
+import { AVATARS, UPLOAD_MAX_BYTES, shrinkImage } from '@/shared/utils/avatar';
 
 const ROLE: Record<string, { n: string; d: string }> = {
   STAFF: { n: '직원', d: '공개 문서, 같은 팀의 담당자 있는 문서, 내가 담당한 문서를 볼 수 있어요.\n실명은 내가 담당한 문서만 볼 수 있어요.' },
@@ -32,6 +34,10 @@ export default function MePage() {
   const [avatarMsg, setAvatarMsg] = useState<string | null>(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const drag = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+  const [myUpload, setMyUpload] = useState<string | null>(null); // 내가 올려 둔 사진 토큰
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [askDelete, setAskDelete] = useState(false);
   const { updateUser } = useAuth();
 
   const syncUser = useCallback((u: UserResponse) => {
@@ -46,7 +52,37 @@ export default function MePage() {
   const openPicker = () => {
     if (!me) return;
     setAvatarMsg(null);
+    if (!draft) apiClient.get<{ token: string | null }>('/api/me/avatar/upload').then((r) => setMyUpload(r.data.token)).catch(() => {});
     setDraft(draft ? null : { avatar: me.avatar, zoom: me.avatarZoom ?? 100, x: me.avatarX ?? 50, y: me.avatarY ?? 50 });
+  };
+
+  // 내 사진 올리기: 브라우저에서 줄여서 보냄 → 서버가 다시 인코딩해 DB 에 저장 → 미리보기에서 확대·위치 맞춘 뒤 저장
+  const uploadPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setAvatarMsg(null);
+    if (!file.type.startsWith('image/')) return setAvatarMsg('사진 파일(JPG·PNG)을 골라 주세요.');
+    if (file.size > UPLOAD_MAX_BYTES) return setAvatarMsg('사진은 10MB 까지 고를 수 있어요.');
+    setAvatarBusy(true);
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', await shrinkImage(file), 'avatar.jpg');
+      const { token } = (await apiClient.post<{ token: string }>('/api/me/avatar/upload', fd,
+        { headers: { 'Content-Type': 'multipart/form-data' } })).data;
+      // 지금 쓰던 사진이 예전에 올린 사진이면 서버가 새 사진으로 바꿔 끼움 → 화면도 맞춤
+      if (me?.avatar && me.avatar === myUpload) {
+        const u = await authApi.getMe();
+        setMe(u);
+        syncUser(u);
+      }
+      setMyUpload(token);
+      setDraft({ avatar: token, zoom: 100, x: 50, y: 50 });
+    } catch (err) {
+      setAvatarMsg(axios.isAxiosError(err) ? errMsg(err) : err instanceof Error ? err.message : errMsg(err));
+    } finally {
+      setAvatarBusy(false);
+      setUploading(false);
+    }
   };
 
   const saveAvatar = async () => {
@@ -59,6 +95,23 @@ export default function MePage() {
       setMe(u);
       syncUser(u);
       setDraft(null);
+    } catch (err) {
+      setAvatarMsg(errMsg(err));
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  // 내가 올린 사진 지우기: 프로필로 쓰던 중이면 서버가 기본(이름 첫 글자)으로 되돌림
+  const deletePhoto = async () => {
+    setAvatarBusy(true);
+    setAvatarMsg(null);
+    try {
+      const u = (await apiClient.delete<UserResponse>('/api/me/avatar/upload')).data;
+      setMe(u);
+      syncUser(u);
+      setMyUpload(null);
+      setDraft({ avatar: u.avatar, zoom: u.avatarZoom ?? 100, x: u.avatarX ?? 50, y: u.avatarY ?? 50 });
     } catch (err) {
       setAvatarMsg(errMsg(err));
     } finally {
@@ -116,13 +169,26 @@ export default function MePage() {
                   onClick={() => setDraft({ ...draft, avatar: null })}>
                   <Avatar name={me.name} size={40} />
                 </button>
+                {myUpload && (
+                  <button type="button" title="내가 올린 사진" className={draft.avatar === myUpload ? 'on' : ''} disabled={avatarBusy}
+                    onClick={() => setDraft({ avatar: myUpload, zoom: 100, x: 50, y: 50 })}>
+                    <Avatar name="" avatar={myUpload} size={40} />
+                  </button>
+                )}
                 {AVATARS.map((k) => (
                   <button type="button" key={k} className={draft.avatar === k ? 'on' : ''} disabled={avatarBusy}
                     onClick={() => setDraft({ avatar: k, zoom: 100, x: 50, y: 50 })}>
                     <Avatar name="" avatar={k} size={40} />
                   </button>
                 ))}
+                <button type="button" className="avatar-upload" title={myUpload ? '다른 사진 올리기' : '내 사진 올리기'} disabled={avatarBusy}
+                  onClick={() => fileInput.current?.click()}>
+                  <ImagePlus size={18} aria-hidden />
+                </button>
+                <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/gif,image/webp" hidden
+                  onChange={(e) => { uploadPhoto(e.target.files?.[0]); e.target.value = ''; }} />
               </div>
+              {uploading && <p className="small muted">사진을 올리는 중이에요…</p>}
               <div className="avatar-edit">
                 <div className={`avatar-preview${draft.avatar ? ' movable' : ''}`} title={draft.avatar ? '끌어서 위치 옮기기' : undefined}
                   onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
@@ -147,9 +213,26 @@ export default function MePage() {
                   <button type="button" className="btn" disabled={avatarBusy} onClick={() => setDraft({ ...draft, zoom: 100, x: 50, y: 50 })}>처음대로</button>
                 )}
                 <button type="button" className="btn" disabled={avatarBusy} onClick={() => setDraft(null)}>취소</button>
+                {/* 지우기는 내가 올린 사진만 (미리 넣어 둔 8장은 지울 수 없음) */}
+                {myUpload && draft.avatar === myUpload && (
+                  <>
+                    <div className="spacer" />
+                    <button type="button" className="btn btn-danger" disabled={avatarBusy} onClick={() => setAskDelete(true)}>
+                      <Trash2 size={14} aria-hidden /> 사진 삭제
+                    </button>
+                  </>
+                )}
               </div>
               {avatarMsg && <div className="alert alert-bad small">{avatarMsg}</div>}
             </div>
+          )}
+          {askDelete && me && (
+            <ConfirmDialog title="내 사진 삭제" confirmLabel="삭제" danger busy={avatarBusy}
+              message={me.avatar === myUpload
+                ? '올린 사진을 지울까요? 지금 프로필로 쓰고 있어서, 지우면 프로필이 이름 첫 글자로 바뀌어요.'
+                : '올린 사진을 지울까요? 지운 사진은 되살릴 수 없어요.'}
+              onCancel={() => setAskDelete(false)}
+              onConfirm={() => { setAskDelete(false); deletePhoto(); }} />
           )}
           <table className="table">
             <tbody>

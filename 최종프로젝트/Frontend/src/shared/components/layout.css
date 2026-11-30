@@ -21,6 +21,9 @@
 .avatar-pick { display: flex; flex-wrap: wrap; gap: 8px; }
 .avatar-pick button { border: 2px solid transparent; background: none; padding: 2px; border-radius: 50%; cursor: pointer; }
 .avatar-pick button.on { border-color: var(--brand); }
+/* 내 사진 올리기 칸: 점선 원 + 사진 추가 아이콘 */
+.avatar-pick .avatar-upload { width: 44px; height: 44px; border: 1.5px dashed var(--line-strong); color: var(--text-2); display: grid; place-items: center; }
+.avatar-pick .avatar-upload:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
 .avatar-pick button:disabled { cursor: default; opacity: .6; }
 .avatar-edit { display: flex; gap: 16px; align-items: center; }
 .avatar-preview { flex: none; border-radius: 50%; touch-action: none; user-select: none; }

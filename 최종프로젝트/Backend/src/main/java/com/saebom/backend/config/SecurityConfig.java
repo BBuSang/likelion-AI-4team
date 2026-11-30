@@ -47,6 +47,8 @@ public class SecurityConfig {
                                 "/api/auth/email/send", "/api/auth/email/verify",
                                 "/api/auth/password/send", "/api/auth/password/verify", "/api/auth/password/reset").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/options").permitAll()
+                        // 프로필 사진: <img> 가 토큰 없이 부르므로 공개. 주소의 토큰이 추측할 수 없는 값이라 아는 사람만 열 수 있음
+                        .requestMatchers(HttpMethod.GET, "/api/avatars/*").permitAll()
                         // 데이터 적재: 관리자 + 팀장 + 감사
                         .requestMatchers("/api/ingest/**").hasAnyAuthority("ROLE_ADMIN", "DATA_LEAD", "DATA_AUDITOR")
                         // 통계 화면이 부르는 API: 관리자 + 감사 (/api/admin/** 보다 먼저 와야 함)

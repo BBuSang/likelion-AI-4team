@@ -203,4 +203,77 @@ class IngestAndMeTest {
                 .andExpect(jsonPath("$.avatarZoom").doesNotExist());
         send(put("/api/me/avatar"), Map.of("avatar", "a1.svg"), null).andExpect(status().isUnauthorized());
     }
+
+    private static byte[] png(int w, int h) throws Exception {
+        var img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        var out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(img, "png", out);
+        return out.toByteArray();
+    }
+
+    private ResultActions upload(String token, String name, String type, byte[] bytes) throws Exception {
+        var b = multipart("/api/me/avatar/upload").file(new org.springframework.mock.web.MockMultipartFile("file", name, type, bytes));
+        return mvc.perform(token == null ? b : b.header("Authorization", "Bearer " + token));
+    }
+
+    @Test
+    void uploadAvatar() throws Exception {
+        staff("up1@ingest.test");
+        staff("up2@ingest.test");
+        String t1 = token("up1@ingest.test", "password123");
+        String t2 = token("up2@ingest.test", "password123");
+
+        // 이미지가 아니거나(확장자만 png), 비었거나, 로그인 안 했으면 거부
+        upload(t1, "x.png", "image/png", "not an image".getBytes()).andExpect(status().isBadRequest());
+        upload(t1, "x.png", "image/png", new byte[0]).andExpect(status().isBadRequest());
+        upload(null, "x.png", "image/png", png(10, 10)).andExpect(status().isUnauthorized());
+
+        // 큰 PNG 를 올리면 긴 변 512 이하 JPEG 로 다시 저장
+        String body = upload(t1, "me.png", "image/png", png(1200, 800)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String tok = om.readTree(body).get("token").asText();
+        assertThat(tok).matches("u_[0-9a-f]{18}");
+        mvc.perform(get("/api/me/avatar/upload").header("Authorization", "Bearer " + t1)).andExpect(jsonPath("$.token").value(tok));
+
+        // 이미지 주소는 로그인 없이 열림 (img 태그용)
+        var res = mvc.perform(get("/api/avatars/" + tok)).andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(res.getContentType()).isEqualTo("image/jpeg");
+        var saved = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(res.getContentAsByteArray()));
+        assertThat(saved.getWidth()).isEqualTo(512);
+        assertThat(saved.getHeight()).isEqualTo(341);
+        mvc.perform(get("/api/avatars/u_000000000000000000")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/avatars/a1.jpg")).andExpect(status().isNotFound());
+
+        // 내가 올린 사진은 프로필로 고를 수 있고, 남의 사진은 못 고름
+        send(put("/api/me/avatar"), Map.of("avatar", tok, "zoom", 150), t1)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").value(tok));
+        send(put("/api/me/avatar"), Map.of("avatar", tok), t2).andExpect(status().isBadRequest());
+
+        // 다시 올리면 새 토큰, 지금 쓰던 사진이면 새 사진으로 바뀌고 확대·위치는 처음대로. 예전 주소는 없어짐
+        String body2 = upload(t1, "me2.png", "image/png", png(100, 100)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String tok2 = om.readTree(body2).get("token").asText();
+        assertThat(tok2).isNotEqualTo(tok);
+        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + t1))
+                .andExpect(jsonPath("$.avatar").value(tok2)).andExpect(jsonPath("$.avatarZoom").doesNotExist());
+        mvc.perform(get("/api/avatars/" + tok)).andExpect(status().isNotFound());
+
+        // 지우기: 남의 사진은 못 지움(자기 것만 대상) · 프로필로 쓰던 사진이면 기본으로 · 이미지 주소도 없어짐
+        mvc.perform(delete("/api/me/avatar/upload").header("Authorization", "Bearer " + t2)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/avatars/" + tok2)).andExpect(status().isOk());
+        mvc.perform(delete("/api/me/avatar/upload").header("Authorization", "Bearer " + t1))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").doesNotExist());
+        mvc.perform(get("/api/avatars/" + tok2)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/me/avatar/upload").header("Authorization", "Bearer " + t1)).andExpect(jsonPath("$.token").doesNotExist());
+        mvc.perform(delete("/api/me/avatar/upload").header("Authorization", "Bearer " + t1)).andExpect(status().isNotFound());
+        mvc.perform(delete("/api/me/avatar/upload")).andExpect(status().isUnauthorized());
+
+        // 프로필로 안 쓰는 사진을 지우면 지금 프로필(미리 넣어 둔 이미지)은 그대로
+        String body3 = upload(t1, "me3.png", "image/png", png(50, 50)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(om.readTree(body3).get("token").asText()).startsWith("u_");
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg"), t1).andExpect(status().isOk());
+        mvc.perform(delete("/api/me/avatar/upload").header("Authorization", "Bearer " + t1))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").value("a5.svg"));
+    }
 }

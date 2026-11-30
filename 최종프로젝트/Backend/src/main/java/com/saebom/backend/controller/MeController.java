@@ -5,6 +5,7 @@ import com.saebom.backend.ai.AiClient;
 import com.saebom.backend.dto.AuthDtos.ApiResponse;
 import com.saebom.backend.dto.AuthDtos.UserResponse;
 import com.saebom.backend.security.UD;
+import com.saebom.backend.service.AvatarUploadService;
 import com.saebom.backend.service.UserService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -12,7 +13,9 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import java.util.Map;
@@ -23,6 +26,7 @@ import java.util.Map;
 public class MeController {
 
     private final UserService userService;
+    private final AvatarUploadService avatarUploads;
     private final AiClient ai;
 
     public record PasswordRequest(@NotBlank String currentPassword,
@@ -48,6 +52,27 @@ public class MeController {
     @PutMapping("/api/me/avatar")
     public UserResponse avatar(@AuthenticationPrincipal UD me, @Valid @RequestBody AvatarRequest req) {
         return UserResponse.of(userService.changeAvatar(me.getUser().getId(), req.avatar(), req.zoom(), req.x(), req.y()));
+    }
+
+    /** token: 내가 올려 둔 사진 (없으면 null). 이 값을 /api/me/avatar 의 avatar 로 보내면 프로필로 씀 */
+    public record UploadResponse(String token) {}
+
+    /** 프로필 사진 직접 올리기 (본인 것만, 5MB 까지). 서버에서 다시 인코딩해 DB 에 저장 */
+    @PostMapping(value = "/api/me/avatar/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public UploadResponse uploadAvatar(@AuthenticationPrincipal UD me, @RequestParam("file") MultipartFile file) {
+        return new UploadResponse(avatarUploads.upload(me.getUser().getId(), file));
+    }
+
+    /** 내가 올려 둔 사진 (선택창에 보여 주려고) */
+    @GetMapping("/api/me/avatar/upload")
+    public UploadResponse myUpload(@AuthenticationPrincipal UD me) {
+        return new UploadResponse(avatarUploads.myToken(me.getUser().getId()));
+    }
+
+    /** 내가 올린 사진 지우기 (본인 것만). 프로필로 쓰던 중이면 기본(이름 첫 글자)으로 → 바뀐 내 정보를 돌려줌 */
+    @DeleteMapping("/api/me/avatar/upload")
+    public UserResponse deleteUpload(@AuthenticationPrincipal UD me) {
+        return UserResponse.of(avatarUploads.delete(me.getUser().getId()));
     }
 
     /** 내 실명 보기 기록 (개수만, 실명·토큰 없음) */
