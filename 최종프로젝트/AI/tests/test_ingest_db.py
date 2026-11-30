@@ -132,6 +132,18 @@ def test_flow(created):
     assert len(set.union(*person_tok)) == 2  # 사람 2명 (1·2·4 = 한 명, 3 = 다른 한 명)
 
 
+def test_owner_and_uploader_filter(created):
+    """팀장은 본인 업로드만 (막는 건 스프링, 여기는 확인용 값)"""
+    job_id, [d] = upload(created, "text", "공지 사항입니다.")
+    get = lambda path, **q: client.get("/internal/ingest" + path, params=q, headers=H)  # noqa: E731
+    assert get("/owner", job_id=job_id).json() == {"uploader": "it@saebom.test"}
+    assert get("/owner", staging_id=d["id"]).json() == {"uploader": "it@saebom.test"}
+    assert get("/owner", job_id=-1).status_code == 404 and get("/owner").status_code == 404
+    mine = get("/jobs", uploader="it@saebom.test").json()
+    assert job_id in [j["id"] for j in mine] and {j["uploader"] for j in mine} == {"it@saebom.test"}
+    assert get("/jobs", uploader="nobody@saebom.test").json() == []
+
+
 def test_reviewer_changes_and_reject(created):
     text = f"상담원 메모: {NAME} 고객 이메일 haram.do@example.com 로 서류 발송.\n비고 없음"
     _, [d] = upload(created, "text", text)

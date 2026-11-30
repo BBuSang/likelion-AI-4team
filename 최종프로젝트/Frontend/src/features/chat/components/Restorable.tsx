@@ -24,6 +24,9 @@ export default function Restorable({ text, docIds, onCite, compact, markdown, la
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // 예전 대화: 근거 문서가 다시 적재·삭제돼 지금 DB 에 없으면 되돌릴 값이 없음 (권한·시간 때문이 아님)
+  const docsGone = !!result && result.restored === 0 && !result.denied.length && !result.outside?.length && !result.docs.length
+    && docIds.some((d) => /^(?![LOF])[A-Z]\d/.test(d)); // 사내 문서만 (L·O·F 번호는 회신 사례)
   const hasToken = /<[A-Z_]+_[0-9A-Za-z]+>/.test(text);
 
   const run = async (purpose?: string) => {
@@ -54,7 +57,7 @@ export default function Restorable({ text, docIds, onCite, compact, markdown, la
             <span className="small muted">
               {result.restored}개 복원{result.denied.length ? ` · ${result.denied.length}개는 권한이 없어 가린 채로` : ''}
               {result.outside?.length ? ` · ${result.outside.length}개는 근거 문서 밖이라 가린 채로` : ''}
-              {result.unknown?.length ? ` · ${result.unknown.length}개는 답변 검사에서 가린 말이라 되돌릴 값이 없어요` : ''}
+              {docsGone ? ' · 근거 문서가 다시 적재되거나 삭제되어 되돌릴 값이 없어요. 새로 질문해 주세요' : result.unknown?.length ? ` · ${result.unknown.length}개는 답변 검사에서 가린 말이라 되돌릴 값이 없어요` : ''}
             </span>
           )}
           {result ? (

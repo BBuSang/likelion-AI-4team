@@ -35,6 +35,7 @@ from . import status as st
 from .embed import embed
 
 SEMANTIC_POOL = 50   # 의미 검색 후보 청크 수
+MAX_PERSON_DOCS = 40 # 한 사람의 기록을 모두 찾을 때 상위 k 개 뒤에 더 붙이는 최대 문서 수
 CONFUSABLE = 0.3     # 동명이인 중 다른 사람(단서로 확정된 다른 추정 인물) 문서의 이름 조건 점수
 UNRESOLVED = 0.7     # 같은 이름의 미확정 토큰(누구인지 모름) 문서 — 다른 사람이라고 단정하지 않음
 GIVEN_ONLY = 0.6     # 성 포함 질의 ↔ 문서엔 이름만 쓴 표기
@@ -150,6 +151,14 @@ def _region_like(query, s):
 #      적재된 이름 토큰(rag.persons.name_token)과 같은 것만 이름으로 봄 — 원문 이름 목록이 아니라 토큰끼리 비교
 _BARE_NUMBER = re.compile(r"(?<![\d-])\d{10,14}(?![\d-])")
 _HANGUL_WORD = re.compile(r"(?<![가-힣])[가-힣]{3,}")
+#   4) 짧은 이름 ('변혁 고객', '영결 고객 기록'): 호칭 바로 앞 낱말이나 질의 전체가 한 낱말일 때, 적재된 이름·이름(성 제외) 토큰과 같으면 이름
+#      (못 알아보면 검색도 안 되고 이름이 가려지지 않은 채 LLM 으로 나감 — 강사 피드백 확인 중 발견, 96장)
+_BEFORE_TITLE = re.compile(r"(?<![가-힣])([가-힣]{2,4}?)\s*(?:고객|님|씨|직원|상담원|사원|주임|대리|과장|차장|부장|팀장|책임|매니저)")
+_AFTER_TITLE = re.compile(r"(?:고객|직원|상담원|담당자)\s+([가-힣]{2,4}?)(?=$|[\s,.?!]|[이가은는을를의도]\s)")  # '고객 변혁 건만'
+_ONE_WORD = re.compile(r"\s*([가-힣]{2,4}?)(?:에\s*대해(?:서)?|에\s*관해|의|이|가)?\s*(?:문서|기록|이력|내역|자료|정보)?\s*(?:좀|다|모두|전부)?\s*"
+                       r"(?:찾아\s*줘|보여\s*줘|알려\s*줘|검색|조회)?[?!.]*\s*")
+_COMMON_WORDS = {"신규", "기존", "해당", "법인", "개인", "우수", "일반", "모든", "다른", "전체", "이번", "지난", "아까", "처음", "마지막", "그때", "우리",
+                 "본인", "최근", "외부", "내부", "같은", "특정", "문의", "상담", "민원", "처리", "접수", "작성", "담당", "카드", "대출", "연체"}
 
 
 def _extra_query_spans(query, spans, cur):
@@ -186,6 +195,22 @@ def _extra_query_spans(query, spans, cur):
         cur.execute("SELECT DISTINCT name_token FROM rag.persons WHERE name_token = ANY(%s)", (list(cands),))
         for (tok,) in cur.fetchall():
             add(*cands[tok], "person")
+
+    short = {}  # 토큰 → [(시작, 끝)]
+    one = _ONE_WORD.fullmatch(query)
+    for m, given in ([(m, True) for m in _BEFORE_TITLE.finditer(query)] + [(m, False) for m in _AFTER_TITLE.finditer(query)]
+                     + ([(one, False)] if one else [])):
+        w = m.group(1)
+        if w in _NOT_NAME | _COMMON_WORDS or w in TITLES:
+            continue
+        for tok in [pii_pipeline.name_token(w)] + ([pii_pipeline.given_token(w)] if given else []):  # 호칭 없는 한 낱말은 성까지 맞을 때만
+            short.setdefault(tok, []).append(m.span(1))
+    if short:
+        cur.execute("SELECT name_token FROM rag.persons WHERE name_token = ANY(%(t)s) UNION "
+                    "SELECT given_token FROM rag.persons WHERE given_token = ANY(%(t)s)", {"t": list(short)})
+        for (tok,) in cur.fetchall():
+            for s, e in short[tok]:
+                add(s, e, "person")
     return extra
 
 
@@ -252,20 +277,27 @@ def build_groups(query, records, cur, hints=None, pinned=None):
             g = {"full": {pii_pipeline.name_token(name)} if surname else
                  {pii_pipeline.given_token(name), pii_pipeline.name_token(name)},
                  "partial": {pii_pipeline.given_token(given): GIVEN_ONLY} if surname else {}, "weak": {},
-                 "desc": f"질문의 사람({r['token']})"}
+                 "desc": f"질문의 사람({r['token']})", "person": True}
             if pinned and name in pinned:  # 앞 대화가 정확히 가리킨 사람: 같은 이름의 다른 사람·미확정은 조건 밖
                 chosen = ({pinned[name]}, set(), set())
             else:
-                chosen = _choose_person(query, name if surname else None, value_tokens, cur)
+                # 성씨 목록에 없는 성('변혁')이라도 그 이름으로 적재된 사람이 있으면 성까지 쓴 이름으로 봄
+                chosen = _choose_person(query, name, value_tokens, cur)
             if chosen is not None:  # 동명이인 중 특정 사람을 골랐으면 이름 토큰 대신 그 사람 토큰으로
                 chosen_tokens, unresolved, others = chosen
                 g["weak"] = {t: CONFUSABLE for t in others} | {t: UNRESOLVED for t in unresolved}
                 g["full"] = chosen_tokens
             groups.append(g)
+            g["target"] = None
             if hints is not None:
-                cur.execute("SELECT person_token, role, status FROM rag.persons WHERE name_token = %s",
-                            (pii_pipeline.name_token(name),))
+                if surname:
+                    cur.execute("SELECT person_token, role, status FROM rag.persons WHERE name_token = %s",
+                                (pii_pipeline.name_token(name),))
+                else:  # 성 없이 물음: 그 이름(성 제외)을 가진 사람들 — LLM 에 문서 속 토큰을 알려 주고, 여럿이면 되묻게
+                    cur.execute("SELECT person_token, role, status FROM rag.persons WHERE given_token = %s OR name_token = %s",
+                                (pii_pipeline.given_token(name), pii_pipeline.name_token(name)))
                 cands = cur.fetchall()
+                g["target"] = _one_person(chosen[0] if chosen else set(), cands, _query_role(query))
                 if any(c[0] != r["token"] for c in cands):
                     hints.append({"query_token": r["token"], "chosen": sorted(chosen[0]) if chosen else [],
                                   "candidates": cands})
@@ -364,6 +396,18 @@ def _choose_person(query, name, value_tokens, cur):
     return chosen, unresolved | unknown, conflict
 
 
+def _one_person(chosen, cands, role=None):
+    """질문의 사람이 정확히 한 명으로 정해졌으면 그 토큰, 아니면 None (기록을 모두 모을 때 다른 사람 것이 섞이지 않게).
+    미확정 토큰은 같은 사람인지 모르므로 확정 인물이 있으면 빼고, 미확정 하나뿐이면 그 사람.
+    role: 질문이 말한 역할 — 정해진 사람의 역할과 다르면 None ('영결 고객'에 직원 김영결의 기록을 모으지 않게).
+    역할로 후보를 먼저 거르지는 않음 (거르면 남은 다른 사람을 그 사람으로 보고 모으게 됨)"""
+    if chosen:
+        return next(iter(chosen)) if len(chosen) == 1 else None
+    resolved = [c for c in cands if c[2] == "resolved"]
+    one = resolved[0] if len(resolved) == 1 else cands[0] if not resolved and len(cands) == 1 else None
+    return one[0] if one and (not role or one[1] in (None, role)) else None
+
+
 def _group_score(g, tokens):
     if g["full"] & tokens:
         return 1.0
@@ -402,8 +446,11 @@ def _reasons(groups, tokens):
     return out
 
 
-def search(query, k=10, conn=None, mode="hybrid", embed_retries=None, rerank=None, user=access.SYSTEM, pinned=None):
-    """user: 검색하는 사람 {emp_id, team, role}. 권한 밖 문서는 SQL 에서 먼저 거른다 (안내문 "검색 전에").
+def search(query, k=10, conn=None, mode="hybrid", embed_retries=None, rerank=None, user=access.SYSTEM, pinned=None,
+           all_person_docs=False):
+    """all_person_docs: 질의에 사람이 한 명이면, 상위 k 개 뒤에 그 사람이 나오는 나머지 문서도 붙임 (doc["extra"] = True,
+    최대 MAX_PERSON_DOCS). 동명이인 판단은 전처럼 상위 k 개로만.
+    user: 검색하는 사람 {emp_id, team, role}. 권한 밖 문서는 SQL 에서 먼저 거른다 (안내문 "검색 전에").
     기본값 SYSTEM(전부)은 평가 스크립트용 — 서버 API 는 항상 실제 사용자를 넘긴다.
     embed_retries: 대화형에서 임베딩 API 재시도 횟수를 줄일 때. 임베딩이 끝내 실패하면(속도 제한 등)
     토큰 조건만으로 찾고, 결과 문서마다 "fallback": True 를 붙인다 (의미 유사도 0)."""
@@ -451,6 +498,11 @@ def search(query, k=10, conn=None, mode="hybrid", embed_retries=None, rerank=Non
         if own:
             conn.close()
     q_status = st.query_status(query) if mode == "hybrid" and config.STATUS_BONUS else None
+    people = [g for g in groups if g.get("person")]
+    # 기록을 모두 모을 사람: 한 명으로 정해졌을 때, 또는 '가, 나 직원'처럼 나란히 적힌 여러 명이 모두 정해졌을 때
+    targets = {g.get("target") for g in people}
+    if None in targets or (len(people) > 1 and not re.search(r"(?:<PERSON_[0-9a-f]{8}>[\s,과와및]*){%d}" % len(people), masked_q)):
+        targets = set()
     best = {}
     for doc_id, chunk_id, text, tokens, doc_type, sim in hits:
         tok = set(tokens)
@@ -465,12 +517,15 @@ def search(query, k=10, conn=None, mode="hybrid", embed_retries=None, rerank=Non
             best[doc_id] = {"doc_id": doc_id, "chunk_id": chunk_id, "masked_text": text, "tokens": tokens,
                             "doc_type": doc_type, "score": score, "token_score": t_score, "sim": float(sim),
                             "type_hit": type_hit, "status": d_status, "status_hit": status_hit,
-                            "fallback": vec is None, "reasons": reasons}
+                            "fallback": vec is None, "reasons": reasons,
+                            "person_hit": bool(targets & tok)}
     ranked = sorted(best.values(), key=lambda d: -d["score"])
     if (config.RERANK if rerank is None else rerank) and mode == "hybrid":
         ranked = _rerank(masked_q, ranked)
+    rest = [dict(d, extra=True) for d in ranked[k:] if d["person_hit"]][:MAX_PERSON_DOCS] if all_person_docs else []
     ranked = ranked[:k]
     amb = _ambiguous_people(hints, ranked)
+    ranked += rest
     for d in ranked:
         d["ambiguous_people"] = amb
     return _link_people(masked_q, hints, ranked), q_tokens, ranked

@@ -134,6 +134,19 @@ class ChatRelayTest {
         post_("/api/chat/restore", Map.of("text", "t", "docIds", List.of("H1"), "purpose", "민원 감사"), aud)
                 .andExpect(status().isOk());
 
+        // 관리자: 업무 외 시간(주말·야간) 알림만 빼고 보여 줌. 관리자가 아니면 그대로 (복원 자체는 둘 다 됨)
+        when(ai.restore(any(), anyString(), anyString(), anyList(), any()))
+                .thenReturn(new RestoreResult("홍길동 고객", 1, List.of(), List.of(), List.of(), List.of("H1"),
+                        List.of(new AiClient.AccessWarning("off_hours", "업무 외 시간", "low", "주말 1번 실명 보기"),
+                                new AiClient.AccessWarning("burst", "대량 복원", "high", "10분 안에 10번 실명 보기"))));
+        Map<String, Object> body = Map.of("text", "t", "docIds", List.of("H1"), "purpose", "주말 점검");
+        post_("/api/chat/restore", body, aud).andExpect(status().isOk()).andExpect(jsonPath("$.warnings.length()").value(2));
+        var admin = users.findByEmail("aud@chat.test").orElseThrow();
+        admin.setAdmin(true);
+        users.save(admin);
+        post_("/api/chat/restore", body, aud).andExpect(status().isOk()).andExpect(jsonPath("$.restored").value(1))
+                .andExpect(jsonPath("$.warnings.length()").value(1)).andExpect(jsonPath("$.warnings[0].rule").value("burst"));
+
         // AI 가 권한으로 거절하면 403 + 그 메시지
         when(ai.ask(any(), anyString(), anyInt(), anyList())).thenThrow(ApiException.forbidden("역할을 모르는 사용자"));
         post_("/api/chat/ask", Map.of("query", "x"), lead)

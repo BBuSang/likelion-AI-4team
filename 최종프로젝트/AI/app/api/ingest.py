@@ -88,8 +88,17 @@ def doc_types():
 
 
 @router.get("/jobs")
-def jobs(limit: int = 50):
-    return service.list_jobs(limit)
+def jobs(limit: int = 50, uploader: Optional[str] = None):
+    return service.list_jobs(limit, uploader)
+
+
+@router.get("/owner")
+def owner(job_id: Optional[int] = None, staging_id: Optional[int] = None):
+    """올린 사람 (스프링이 팀장의 '본인 업로드만'을 확인할 때)"""
+    who = service.owner(job_id, staging_id) if (job_id is None) != (staging_id is None) else None
+    if who is None:
+        raise HTTPException(404, "업로드 없음")
+    return {"uploader": who}
 
 
 @router.get("/jobs/{job_id}")
