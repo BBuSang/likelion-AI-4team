@@ -37,6 +37,36 @@ def test_address_before_card_field_kept():
     assert ("address", "서울 종로구 사직로 11") in labels(t, [sp(t, "서울 종로구 사직로 11", "address")])
 
 
+def test_product_name_in_quotes_is_not_name():
+    t = "※ '새봄 한결 플러스' 카드 소지자는 면제\n고객명: '김새봄' 님\n문의하신 '가온' 상품"
+    spans = [sp(t, "새봄"), sp(t, "김새봄"), sp(t, "가온")]  # 따옴표 안이 이름 하나뿐이면 남김
+    assert [x for x in labels(t, spans) if x[0] == "person"] == [("person", "김새봄"), ("person", "가온")]
+
+
+def test_likely_fp_marked_but_kept(monkeypatch):
+    """규칙만 잡고 모델이 거의 확실히 아니라고 본 이름 → 가리기는 그대로, 검수 표시에 likely_fp"""
+    t = "내선번호 3043번\n고객 독고다율 요청\n배송지 님께"
+    sel = [sp(t, "선번호"), sp(t, "독고다율"), sp(t, "배송지")]
+
+    class Det:
+        def detect_detailed(self, text):
+            probs = [(s["start"], s["end"], True, {"person": 0.0002}) for s in sel]
+            return {"spans": sel, "rules": sel, "model": [], "extra": [], "probs": probs}
+
+    monkeypatch.setattr(p, "_get_detector", lambda: Det())
+    out = {t[s["start"]:s["end"]]: s for s in p.detect_scored(t)["spans"]}
+    assert set(out) == {"선번호", "독고다율", "배송지"}  # 지우지 않음
+    assert out["선번호"].get("likely_fp") and out["독고다율"].get("likely_fp")
+    assert not out["배송지"].get("likely_fp")  # 뒤에 '님' → 이름일 수 있음
+    assert p.review_flag(out["선번호"])["likely_fp"] is True
+    assert "likely_fp" not in p.review_flag(out["배송지"])
+
+
+def test_title_inside_name_span_trimmed():
+    t = "| 염상람 과장 | 변혁 사원 |\n1. 고객: 육나연 님"
+    assert labels(t, [sp(t, "변혁 사원"), sp(t, "육나연 님")]) == [("person", "변혁"), ("person", "육나연")]
+
+
 def test_korean_read_phone():
     t = "사용자: 공일공 팔사칠칠 일이공구\n봇: 확인되었습니다."
     assert labels(t, []) == [("phone_number", "공일공 팔사칠칠 일이공구")]
@@ -122,3 +152,18 @@ def test_ask_back_only_when_answer_docs_mix_people():
     assert got == amb and [d["doc_id"] for d in docs] == ["H1", "H2", "H3"]
     got, _ = chat.ambiguity([d1, d2, d3], [d1, d2], "<PERSON_q> 고객 문서만")  # 주제 없이 사람만 → 후보 전체로 판단
     assert got == amb
+
+
+def test_speaker_self_intro_then_answer():
+    t = "상담원: 성함 말씀 부탁드립니다.\n고객: 네, 김민준입니다.\n상담원: 연락처 말씀해 주세요.\n고객: 010-1234-5678 이요."
+    spans = [sp(t, "김민준"), sp(t, "010-1234-5678", "phone_number")]
+    assert r.mention_features(t, spans, 0)["anchors"] == [("phone_number", "01012345678")]
+
+
+def test_speaker_rule_skips_other_people_and_staff():
+    t = "상담원: 김민준 고객님 건 확인했어요.\n이윤서: 그 사람 연락처 010-1234-5678 이에요."
+    spans = [sp(t, "김민준"), sp(t, "이윤서"), sp(t, "010-1234-5678", "phone_number")]
+    assert [r.mention_features(t, spans, i)["anchors"] for i in (0, 1)] == [[], []]
+    t2 = "고객: 김민준 고객 건 문의드려요.\n고객: 010-1234-5678"   # 자기소개가 아니면 안 붙임
+    spans2 = [sp(t2, "김민준"), sp(t2, "010-1234-5678", "phone_number")]
+    assert r.mention_features(t2, spans2, 0)["anchors"] == []

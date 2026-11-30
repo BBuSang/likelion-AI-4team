@@ -31,6 +31,7 @@ const CHECK_HOW: Record<string, string> = {
 // 검수로 온 이유 + 모델 확률을 한 문장으로. p = 그 자리를 모델이 그 라벨로 본 확률
 function flagText(f: ReviewFlag, value: string): string {
   const pct = f.p !== null ? Math.round(f.p * 100) : null;
+  if (f.likely_fp) return '오탐 가능성 높음 — 규칙은 이름으로 봤지만 모델은 거의 확실히 이름이 아니라고 봤어요';
   if (f.flag === 'rule_added') {
     const oneChar = f.label === 'person' && [...value.replace(/\s/g, '')].length === 1;
     return `${oneChar ? '한 글자 이름이라 ' : '기본 탐지기는 놓쳐서 '}보완 규칙으로 잡았어요`
@@ -107,6 +108,14 @@ export default function ReviewPage() {
 
   // 검수로 온 이유: 위치가 그대로인 구간에만 표시, 힌트는 아직 아무 구간과도 안 겹친 것만
   const flagAt = useMemo(() => new Map((doc?.review?.flags ?? []).map((f) => [`${f.start}-${f.end}`, f])), [doc]);
+  // 오탐 가능성 높은 곳 중 아직 표시가 남은 것 (지우면 목록에서 빠짐)
+  const likelyFp = useMemo(() => (doc?.review?.flags ?? [])
+    .filter((f) => f.likely_fp && spans.some((s) => s.start === f.start && s.end === f.end && s.label === f.label)), [doc, spans]);
+  const removeLikelyFp = (fs: ReviewFlag[]) => {
+    const keys = new Set(fs.map((f) => `${f.start}-${f.end}`));
+    setSpans((ss) => ss.filter((s) => !keys.has(`${s.start}-${s.end}`)));
+    setPop(null);
+  };
   const hints = useMemo(() => (doc?.review?.hints ?? []).filter((h) => !spans.some((s) => s.start < h.end && h.start < s.end)),
     [doc, spans]);
 
@@ -334,7 +343,7 @@ export default function ReviewPage() {
             const flag: ReviewFlag | undefined = flagAt.get(`${s.start}-${s.end}`);
             return (
               <mark key={`m${g.start}`} data-cp={g.start} data-name={info?.name ?? s.label}
-                    className={`hl hl-${info?.cls ?? 'other'}${flag && editable ? ' hl-flag' : ''}`}
+                    className={`hl hl-${info?.cls ?? 'other'}${flag && editable ? (flag.likely_fp ? ' hl-flag hl-likely-fp' : ' hl-flag') : ''}`}
                     title={flag ? flagText(flag, cpSlice(doc.text, flag.start, flag.end)) : undefined}
                     onMouseUp={(e) => e.stopPropagation()}
                     onClick={(e) => editable && setPop({ kind: 'edit', i: g.i!, ...relPos((e.target as HTMLElement).getBoundingClientRect()) })}>
@@ -403,7 +412,31 @@ export default function ReviewPage() {
         {editable && doc.review?.needs_review && (
           <div className="review-why">
             <h3 style={{ marginBottom: 6 }}><AlertTriangle size={15} aria-hidden /> 확인이 필요한 곳</h3>
-            {(doc.review.flags ?? []).map((f) => (
+            {likelyFp.length > 0 && (
+              <div className="likely-fp">
+                <div className="row">
+                  <b className="small">오탐 가능성 높음 {likelyFp.length}곳</b>
+                  <div className="spacer" />
+                  <button className="btn btn-sm" onClick={() => removeLikelyFp(likelyFp)}>
+                    <Trash2 size={13} aria-hidden /> 모두 지우기
+                  </button>
+                </div>
+                <p className="small muted" style={{ margin: '4px 0 6px' }}>
+                  규칙은 이름으로 봤지만 모델은 거의 확실히 이름이 아니라고 본 곳이에요. '배송지'·'내선번호' 같은 일반 말이 많지만 실제 이름일 때도 있으니 보고 지우세요.
+                </p>
+                {likelyFp.map((f) => (
+                  <div key={`l${f.start}`} className="row small" style={{ marginTop: 4 }}>
+                    <span className="pii pii-flag">{cpSlice(doc.text, f.start, f.end)}</span>
+                    <span className="muted likely-ctx">…{cpSlice(doc.text, Math.max(0, f.start - 8), f.start)}<b>{cpSlice(doc.text, f.start, f.end)}</b>{cpSlice(doc.text, f.end, f.end + 8)}…</span>
+                    <div className="spacer" />
+                    <button className="btn btn-sm btn-ghost" onClick={() => removeLikelyFp([f])} aria-label={`${cpSlice(doc.text, f.start, f.end)} 지우기`}>
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {(doc.review.flags ?? []).filter((f) => !f.likely_fp).map((f) => (
               <p key={`f${f.start}`} className="small">
                 <span className="pii pii-flag">{cpSlice(doc.text, f.start, f.end)}</span> {labelInfo(f.label)?.name ?? f.label} — {flagText(f, cpSlice(doc.text, f.start, f.end))}
               </p>

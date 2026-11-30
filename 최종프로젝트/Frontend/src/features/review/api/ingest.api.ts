@@ -10,7 +10,8 @@ export interface JobSummary { id: number; status: string; total: number; counts:
 export interface StagingRow { id: number; seq: number; ext_id: string | null; doc_id: string; doc_type: string | null; status: string; approved_by: string | null; n_detected: number; has_gold: boolean; n_flags: number; n_hints: number }
 export interface LinkGroup { id: string; mentions: [number, number][]; basis: string; pid: string | null; candidates: string[]; evidence: string[]; needs_check: boolean }
 // 검수 판단: 이 구간들 때문에 검수로 왔음 / 놓쳤을 수 있는 곳 / 약한 사람 잇기
-export interface ReviewFlag extends Span { flag: 'low_conf' | 'rule_added' | 'disagree'; p: number | null }
+// likely_fp: 규칙만 이름으로 봤고 모델은 거의 확실히 아니라고 봄 ('배송지', '내선번호') — 오탐 가능성 높음, 그래도 실제 이름일 수 있어 자동으로 지우지 않음
+export interface ReviewFlag extends Span { flag: 'low_conf' | 'rule_added' | 'disagree'; p: number | null; likely_fp?: boolean }
 export interface ReviewHint extends Span { p: number }
 export interface ReviewInfo {
   needs_review: boolean; flags: ReviewFlag[]; hints: ReviewHint[];
