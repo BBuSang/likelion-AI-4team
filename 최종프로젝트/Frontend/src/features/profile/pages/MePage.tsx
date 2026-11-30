@@ -1,6 +1,7 @@
 // 마이페이지: 내 정보(DB 값), 비밀번호 바꾸기, 내 실명 보기 기록
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent } from 'react';
+import { Pencil } from 'lucide-react';
 import apiClient from '@/shared/api/client';
 import * as authApi from '@/features/auth/api/auth.api';
 import type { UserResponse } from '@/features/auth/types/auth.types';
@@ -10,9 +11,9 @@ import Avatar from '@/shared/components/Avatar';
 import { AVATARS } from '@/shared/utils/avatar';
 
 const ROLE: Record<string, { n: string; d: string }> = {
-  STAFF: { n: '직원', d: '공개 문서, 같은 팀의 담당자 있는 문서, 내가 담당한 문서를 볼 수 있어요. 실명은 내가 담당한 문서만 볼 수 있어요.' },
-  LEAD: { n: '팀장', d: '공개 문서와 우리 팀 문서 전부를 볼 수 있고, 그 문서들의 실명도 볼 수 있어요. 실명을 볼 때는 사유를 남겨야 해요.' },
-  AUDITOR: { n: '감사', d: '모든 문서를 볼 수 있어요. 실명을 볼 때는 사유를 남겨야 해요.' },
+  STAFF: { n: '직원', d: '공개 문서, 같은 팀의 담당자 있는 문서, 내가 담당한 문서를 볼 수 있어요.\n실명은 내가 담당한 문서만 볼 수 있어요.' },
+  LEAD: { n: '팀장', d: '공개 문서와 우리 팀 문서 전부를 볼 수 있고, 그 문서들의 실명도 볼 수 있어요.\n실명을 볼 때는 사유를 남겨야 해요.' },
+  AUDITOR: { n: '감사', d: '모든 문서를 볼 수 있어요.\n실명을 볼 때는 사유를 남겨야 해요.' },
 };
 interface RestoreRow { id: number; doc_ids: string[]; restored: number; denied: number; purpose: string | null; created_at: string }
 /** 저장 전 프로필 이미지: 파일명(null 이면 이름 첫 글자) + 확대 %·위치 % */
@@ -103,6 +104,7 @@ export default function MePage() {
           <div className="row">
             <button type="button" className="avatar-btn" title="프로필 이미지 바꾸기" onClick={openPicker} disabled={!me}>
               <Avatar name={me?.name ?? ''} avatar={me?.avatar} zoom={me?.avatarZoom} x={me?.avatarX} y={me?.avatarY} size={44} />
+              <span className="avatar-edit-badge" aria-hidden><Pencil size={11} strokeWidth={2.5} /></span>
             </button>
             <div><h2>{me?.name}</h2><p className="small muted">{me?.email}</p></div>
           </div>
@@ -156,7 +158,7 @@ export default function MePage() {
               <tr><td className="muted">역할</td><td>{me && <span className="badge badge-brand">{ROLE[me.role]?.n}</span>}{me?.admin && <span className="badge badge-gray" style={{ marginLeft: 6 }}>관리자</span>}</td></tr>
             </tbody>
           </table>
-          {me && <div className="alert alert-info small">{ROLE[me.role]?.d}</div>}
+          {me && <div className="alert alert-info small" style={{ whiteSpace: 'pre-line' }}>{ROLE[me.role]?.d}</div>}
           <p className="small muted">팀·직급·역할은 관리자만 바꿀 수 있어요.</p>
         </div>
         <form className="card" onSubmit={change}>
