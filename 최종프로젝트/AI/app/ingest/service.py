@@ -419,6 +419,46 @@ def cancel_job(job_id, actor):
     return {"job_id": job_id, "canceled": len(canceled), "deleted": deleted, "delete_failed": failed}
 
 
+# ---------------------------------------------------------------- 재검수 (저장·반려된 문서를 검수 대기로 되돌림)
+REOPENABLE = ("stored", "rejected")
+
+
+def reopen_doc(staging_id, actor):
+    """저장·반려된 문서 1건 → 검수 대기 (사람이 다시 승인해야만 저장. 자동 승인은 업로드 처리 때만 돌아서 다시 타지 않음)
+    - 저장된 문서: 검색·보관소에서 뺌 (manage.unindex — 지우기와 같은 정리, 단 staging 원문·구간은 남김)
+    - 마지막 검수 구간(final_spans)을 남겨 검수 화면이 그대로 불러옴. 반려 문서는 탐지 결과부터
+    - 다시 저장하면 공개 범위·팀·담당자는 화면 업로드의 처음 값(restricted)으로 돌아감 — 관리자가 정해 둔 값은 다시 정해야 함
+    - 저장과 같은 잠금을 잡아 승인 중인 문서와 엇갈리지 않게 함. 검색에서 빼다 실패하면 저장 상태로 남고, 다시 누르면 남은 것만 뺌
+    반환: {status, doc_id, from, removed{...}} 또는 None(없는 문서)"""
+    from app.ingest import manage
+    vconn = db.vault_conn()
+    try:
+        with vconn.cursor() as vcur:
+            vcur.execute("SELECT pg_advisory_xact_lock(%s)", (_STORE_LOCK_KEY,))
+            d = _load(vcur, staging_id, for_update=True)
+            if d is None:
+                return None
+            vcur.execute("SELECT status FROM vault.ingest_job WHERE id = %s", (d["job_id"],))
+            job_status = vcur.fetchone()[0]
+            if job_status in BUSY_JOB:
+                raise Conflict("처리가 끝난 뒤에 재검수할 수 있어요")
+            if job_status == "canceled":  # 취소한 업로드의 반려 문서를 되살리지 않게
+                raise Conflict("취소한 업로드의 문서는 재검수할 수 없어요")
+            if d["status"] not in REOPENABLE:
+                raise Conflict(f"재검수할 수 없는 상태: {d['status']}")
+            removed = manage.unindex(d["doc_id"]) if d["status"] == "stored" else None
+            review = (d["review"] or {}) | {"needs_review": True, "reopened": {"from": d["status"]}}
+            vcur.execute("""UPDATE vault.staging_doc SET status = 'pending', approved_by = NULL, reviewed_at = NULL,
+                                   reject_reason = NULL, error = NULL, review = %s WHERE id = %s""",
+                         (Jsonb(review), staging_id))
+            vcur.execute("INSERT INTO vault.review_log (staging_doc_id, actor, action, detail) VALUES (%s,%s,'reopen',%s)",
+                         (staging_id, actor, Jsonb({"from": d["status"], "was_auto": d["approved_by"] in ("gold", "auto")})))
+        vconn.commit()
+        return {"status": "pending", "doc_id": d["doc_id"], "from": d["status"], "removed": removed}
+    finally:
+        vconn.close()
+
+
 def _load(cur, staging_id, for_update=False):
     cur.execute("SELECT id, job_id, doc_id, doc_type, text, meta, detected, gold, final_spans, status, approved_by, "
                 "review FROM vault.staging_doc WHERE id = %s" + (" FOR UPDATE" if for_update else ""), (staging_id,))

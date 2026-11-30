@@ -125,6 +125,18 @@ def cancel(job_id: int, req: CancelRequest):
     return out
 
 
+@router.post("/docs/{staging_id}/reopen")
+def reopen_doc(staging_id: int, req: CancelRequest):
+    """재검수: 저장·반려된 문서 1건을 검수 대기로. 다시 승인해야만 저장 (자동 승인 안 탐)"""
+    try:
+        out = service.reopen_doc(staging_id, req.actor)
+    except service.Conflict as e:
+        raise HTTPException(409, str(e))
+    if out is None:
+        raise HTTPException(404, "문서 없음")
+    return out
+
+
 @router.get("/jobs/{job_id}/docs")
 def job_docs(job_id: int):
     return service.list_docs(job_id)

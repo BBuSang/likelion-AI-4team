@@ -107,6 +107,7 @@ class IngestAndMeTest {
                 send(post("/api/ingest/docs/" + id + "/review"), review, t).andExpect(want);
                 send(post("/api/ingest/docs/" + id + "/text"), text, t).andExpect(want);
                 send(post("/api/ingest/docs/" + id + "/preview-links"), preview, t).andExpect(want);
+                send(post("/api/ingest/docs/" + id + "/reopen"), Map.of(), t).andExpect(want);
             }
             if (who.startsWith("lead")) {    // 막힌 요청은 AI 로 안 감
                 verify(ai, never()).postJson(startsWith("/ingest/jobs/2"), any());
