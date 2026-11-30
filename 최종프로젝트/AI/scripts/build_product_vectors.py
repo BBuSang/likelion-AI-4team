@@ -3,7 +3,7 @@
     python scripts/build_product_vectors.py
 
 입력 data/public_rag/product/chunks/*.jsonl, meta/*.csv → 출력 data/public_rag/product/vectors.npz (git 제외)
-대상: 색인 항목 2,457개 (청크·공통 조항·용어) + 상품 이름·판매 중지 이름 (상품명 찾기 후보)
+대상: 색인 항목 2,433개 (청크·공통 조항·용어) + 상품 이름·판매 중지 이름 (상품명 찾기 후보)
 모델: 서버와 같은 KURE-v1 (config.EMBED_MODEL). 문서는 최대 2,048토큰, 정규화.
 CPU 에서 10~20분 걸릴 수 있음. 이미 있는 벡터는 다시 계산하지 않음.
 """

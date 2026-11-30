@@ -17,6 +17,7 @@ export interface ReviewInfo {
   needs_review: boolean; flags: ReviewFlag[]; hints: ReviewHint[];
   link_check?: { mentions: [number, number][]; basis: string }[];
   doc_type_check?: { pick: string; second: string | null }; // 종류 자동 판단이 애매함
+  reopened?: { from: string }; // 재검수로 돌아온 문서 (저장됨·반려에서)
 }
 export interface StagingDoc {
   id: number; job_id: number; doc_id: string; doc_type: string | null; text: string; status: string; approved_by: string | null;
@@ -55,6 +56,9 @@ export const jobDocs = async (id: number) => (await apiClient.get<StagingRow[]>(
 // 검수 때 본문 고치기: 안 바뀐 곳의 구간은 옮기고 바뀐 곳은 다시 탐지. spans = 지금 화면 구간 (옛 본문 위치)
 export const editText = async (id: number, body: { text: string; spans: Span[] }) =>
   (await apiClient.post<{ changed: boolean; kept: number; dropped: number; added: number }>(`${B}/docs/${id}/text`, body)).data;
+// 재검수: 저장·반려된 문서 1건을 검수 대기로 (저장된 문서는 검색에서 빠짐, 원문·마지막 구간은 남음). 다시 승인해야 저장
+export const reopenDoc = async (id: number) =>
+  (await apiClient.post<{ status: string; doc_id: string; from: string }>(`${B}/docs/${id}/reopen`)).data;
 // 녹음 글 한 줄 '[분:초] 화자: 말' 의 화자 (서버 SPEAKER_LINE 과 같음)
 export const SPEAKER_LINE = /^\[\d{2,}:\d{2}\] ([^:\n]{1,30}): /gm;
 export const speakersIn = (text: string) => {

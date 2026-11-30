@@ -514,7 +514,9 @@ export default function ChatPage() {
             </div>
             <p className="source-type">{d.docType ?? '문서'}</p>
             <SourceBody long={d.snippet.length > SOURCE_PREVIEW || d.snippet.split('\n').length > SOURCE_LINES}>
-              <Restorable text={d.snippet} docIds={[d.docId]} compact labels />
+              <div className={d.docId.startsWith('PRD-') ? 'source-md' : undefined}>
+                <Restorable text={d.snippet} docIds={[d.docId]} compact labels markdown={d.docId.startsWith('PRD-')} allowHtmlTable={d.docId.startsWith('PRD-')} />
+              </div>
             </SourceBody>
           </div>
         ))}
