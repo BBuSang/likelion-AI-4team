@@ -203,6 +203,10 @@ flowchart LR
     REV --> H[검수 화면<br/>구간 고치기·사람 고르기<br/>종류·본문·화자 고치기]
     H -->|승인| SAVE[저장]
     H -->|반려| REJ[사유만 기록]
+    AUTO -->|재검수| REO[검색에서 빼고<br/>원문·구간은 남김]
+    SAVE -->|재검수| REO
+    REJ -->|재검수| REO
+    REO --> REV
 ```
 
 - 정답이 있는 문서는 탐지 결과가 정답과 같을 때만 자동 저장(`approved_by=gold`)하고, 다르면 검수로 보냅니다.
@@ -218,6 +222,13 @@ flowchart LR
 - 옛 글과 새 글을 글자 단위로 비교(`difflib`)해 **안 바뀐 부분에 있는 구간은 새 위치로 옮기고**, 바뀐 곳에 걸친 구간은 버립니다.
 - 다시 탐지는 **바뀐 곳에서만** 씁니다. 안 바뀐 곳은 탐지·표시·힌트를 예전 것 그대로 옮깁니다. (통째로 다시 탐지하면 화자 이름만 바꿔도 주변 글이 달라져 고치지 않은 문장에서 오탐이 새로 생겼습니다.)
 - 고친 결과의 구간은 승인 전이라도 임시 저장(`final_spans`)되어 다시 열면 그대로입니다. 처음 원문은 `meta.text_original` 에 한 번만 남고, `review_log` 에 `edit_text`(옮김·더함·버림 수와 글자 수, 내용 없음)를 남깁니다. 정답 라벨은 위치가 안 맞게 되어 지웁니다.
+
+**재검수** (`service.reopen_doc`) — 저장된 문서나 반려한 문서를 다시 사람 검수로 넘깁니다. 자동 저장된 문서에서 놓친 개인정보를 나중에 발견했을 때처럼, 처리가 끝난 문서를 고칠 길이 없던 문제를 풀려고 넣었습니다. 검수 화면 오른쪽 위의 **재검수** 버튼(저장됨·반려 문서에만 보임)으로 합니다.
+- 저장된 문서는 **검색과 보관소에서 바로 뺍니다**: 청크·문서 행·사람 언급, 다른 문서에 안 남은 토큰·사람. 문서 지우기(`manage.delete_doc`)와 같은 정리(`manage.unindex`)를 쓰지만, 검수 원문과 마지막 검수 구간(`final_spans`)은 남깁니다. 고치는 동안 그 문서가 답변에 쓰이지 않게 하려는 것입니다.
+- 상태는 `pending` 으로 돌아가고 승인자·검수 시각은 비웁니다. `review.reopened` 에 어디서 돌아왔는지(저장됨·반려) 남겨 검수 화면에 "재검수로 돌아온 문서" 로 보입니다. 같은 화면에서 바로 구간·본문을 고치고 다시 승인하면 저장됩니다.
+- 자동 저장은 업로드를 처리할 때만 돌기 때문에, 재검수한 문서는 **사람이 승인해야만** 다시 저장됩니다.
+- 저장과 같은 잠금(`pg_advisory_xact_lock`)을 잡아 승인 중인 문서와 엇갈리지 않습니다. 업로드가 처리 중이거나 이미 검수 대기인 문서는 거절합니다(409). 검색에서 빼다 실패하면 저장 상태로 남고, 다시 누르면 남은 것만 뺍니다.
+- `review_log` 에 `reopen`(어디서 왔는지, 자동 저장 문서였는지만, 값 없음)을 남깁니다.
 
 | 자동 저장 비율 | holdout | synth2 | 어려운 문서(synth_hard_eval) |
 |---|---|---|---|
@@ -464,7 +475,7 @@ flowchart LR
 | 채팅 | `/chat` | 질문·답변(토큰 상태, 마크다운, **스트리밍 + 진행 단계**), **멀티턴**("앞 대화를 이어서"), 근거 문서 패널(전체 글·접기, **채팅과의 경계를 끌어 너비 조절** — 근거 280px·채팅 380px 이상, 너비 기억, 두 번 누르면 기본), **실명 보기**(사유 입력·이상 접근 경고), 동명이인 경고, 분류·시간 표시, 대화 목록(**계정별 서버 저장** — 다른 기기에서도 이어서, 지우기) | 로그인 |
 | 마이페이지 | `/me` | 내 정보·역할 설명, 비밀번호 변경, 내 실명 보기 기록 | 로그인 |
 | 데이터 적재 | `/ingest` | 파일(jsonl·txt)·글 붙여 넣기·**녹음**(상담 1:1 / 회의 여러 명 + 참석자 수, 끌어다 놓기) 업로드, **문서 종류 드롭다운**(자동 판단·DB 종류·직접 입력), 업로드별 상태(받아쓰는 중·탐지 중)·자동 저장 수, 문서 목록(확인할 곳 N개) | 관리자 |
-| 검수 | `/ingest/docs/:id` | 구간 드래그로 추가·삭제·라벨 변경, 확인할 구간(점선)·놓쳤을 수 있는 곳(물결 밑줄), 사람 잇기 고르기, **문서 종류 바꾸기**(자동 판단 점수·다음 후보), **본문 고치기**, 녹음이면 **화자 이름 바꾸기·합치기**, 저장 안 한 수정이 있으면 나가기 전에 확인 | 관리자 |
+| 검수 | `/ingest/docs/:id` | 구간 드래그로 추가·삭제·라벨 변경, 확인할 구간(점선)·놓쳤을 수 있는 곳(물결 밑줄), 사람 잇기 고르기, **문서 종류 바꾸기**(자동 판단 점수·다음 후보), **본문 고치기**, 녹음이면 **화자 이름 바꾸기·합치기**, 저장 안 한 수정이 있으면 나가기 전에 확인, 저장됨·반려 문서는 **재검수**(검수 대기로 되돌림) | 관리자 |
 | 통계 | `/stats` | 적재·질문·실명 보기 수, 복원 기록, **이상 접근** 표, **최근 대화 기록**(전체 사용자, 계정·가명처리된 제목·질문 수만, 쪽 나눔) | 관리자 |
 | 관리 | `/admin` | 가입 승인, 사용자·팀 관리(정지는 사유 필수), **사용자별 채팅 내역 열람(열 때마다 기록)**, 저장된 문서·**공개 자료 보기**(법령·금융상품·금융당국 회신, 읽기만)·직원, 문서 공개 범위·담당자 변경, 문서 삭제, 변경 기록 | 관리자 |
 
@@ -705,7 +716,7 @@ cd 최종프로젝트/Frontend && npx tsc -p tsconfig.app.json --noEmit && npx e
 | 인증 | `POST /auth/check-email`, `/auth/email/send`, `/auth/email/verify`, `/auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/password/send`·`verify`·`reset`, `GET /auth/options`, `GET /auth/me` |
 | 채팅 | `POST /chat/ask`, `POST /chat/ask/stream`, `POST /chat/restore`, `GET·POST /chat/conversations`, `GET·DELETE /chat/conversations/{id}` |
 | 내 정보 | `PUT /me/password`, `GET /me/restore-log` |
-| 적재 (관리자) | `POST·GET /ingest/jobs`, `POST /ingest/audio-jobs`(녹음 multipart, `kind`=call·meeting, `speakers`), `GET /ingest/doc-types`, `GET /ingest/jobs/{id}`, `/ingest/jobs/{id}/docs`, `GET /ingest/docs/{id}`, `POST /ingest/docs/{id}/preview-links`, `/ingest/docs/{id}/text`(본문 고치기), `/ingest/docs/{id}/review`(`docType` 으로 종류 바꾸기) |
+| 적재 (관리자) | `POST·GET /ingest/jobs`, `POST /ingest/audio-jobs`(녹음 multipart, `kind`=call·meeting, `speakers`), `GET /ingest/doc-types`, `GET /ingest/jobs/{id}`, `/ingest/jobs/{id}/docs`, `GET /ingest/docs/{id}`, `POST /ingest/docs/{id}/preview-links`, `/ingest/docs/{id}/text`(본문 고치기), `/ingest/docs/{id}/review`(`docType` 으로 종류 바꾸기), `/ingest/docs/{id}/reopen`(재검수) |
 | 관리 (관리자) | `GET /admin/users`, `/admin/users/{id}`, `/admin/users/{id}/conversations`, `/admin/users/{id}/conversations/{convId}`, `/admin/users/{id}/candidates`, `POST /admin/users/{id}/approve`, `PUT /admin/users/{id}`, `GET /admin/employees`, `GET·POST /admin/teams`, `PUT /admin/teams/{id}`, `POST /admin/teams/sync`, `GET /admin/audit-log` |
 | 문서 (관리자) | `GET /admin/docs`, `/admin/docs/deletion-log`, `/admin/docs/{docId}`, `POST /admin/docs/{docId}/meta`, `/admin/docs/{docId}/delete` |
 | 통계 (관리자) | `GET /admin/stats`, `/admin/restore-log`, `/admin/anomalies`, `/admin/recent-conversations` |
@@ -717,7 +728,7 @@ cd 최종프로젝트/Frontend && npx tsc -p tsconfig.app.json --noEmit && npx e
 |---|---|
 | 채팅 | `POST /chat/ask`, `POST /chat/ask/stream` (SSE), `POST /chat/restore` — 질문에 같은 대화의 최근 턴(`history`)을 같이 받음 |
 | 공개 자료 | `GET /public-docs/{source}`, `/public-docs/{source}/{doc_id}` |
-| 적재 | `POST·GET /ingest/jobs`, `POST /ingest/audio-jobs`(본문 = 녹음 바이트), `GET /ingest/doc-types`, `GET /ingest/jobs/{id}`, `/ingest/jobs/{id}/docs`, `GET /ingest/docs/{id}`, `POST /ingest/docs/{id}/preview-links`, `/ingest/docs/{id}/text`, `/ingest/docs/{id}/review` |
+| 적재 | `POST·GET /ingest/jobs`, `POST /ingest/audio-jobs`(본문 = 녹음 바이트), `GET /ingest/doc-types`, `GET /ingest/jobs/{id}`, `/ingest/jobs/{id}/docs`, `GET /ingest/docs/{id}`, `POST /ingest/docs/{id}/preview-links`, `/ingest/docs/{id}/text`, `/ingest/docs/{id}/review`, `/ingest/docs/{id}/reopen` |
 | 직원 | `GET /org/teams`, `POST /org/match`, `GET /org/employees`, `/org/employees/{id}`, `POST /org/employees` |
 | 문서 | `GET /docs`, `/docs/deletion-log`, `/docs/{id}`, `POST /docs/{id}/meta`, `/docs/{id}/delete` |
 | 통계·감사 | `GET /stats`, `/restore-log`, `/audit/anomalies`, `POST /audit/refused` |

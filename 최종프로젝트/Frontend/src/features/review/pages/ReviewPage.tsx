@@ -2,7 +2,7 @@
 // 위치는 서버와 같은 코드포인트 단위 (브라우저 UTF-16 과 다를 수 있어 변환). 승인하면 가명처리 → 임베딩 → 저장
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Pencil, Plus, RotateCcw, Trash2, Users } from 'lucide-react';
 import ConfirmDialog from '@/shared/components/ConfirmDialog';
 import { errMsg } from '@/shared/utils/error';
 import { LABELS, cpSlice, labelInfo, toCodePoint } from '@/shared/utils/pii';
@@ -80,11 +80,12 @@ export default function ReviewPage() {
   const [draft, setDraft] = useState('');
   const [names, setNames] = useState<Record<string, string>>({}); // 화자 이름 바꾸기 {지금 이름: 새 이름}
   const [note, setNote] = useState(''); // 본문을 고친 뒤 안내
+  const [askReopen, setAskReopen] = useState(false); // 재검수 확인 대화상자
   const boxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setDoc(null); setPop(null); setError(''); setChoices({}); setRejecting(false); setReason(''); setDocType('');
-    setEditing(false); setDraft(''); setNames({}); setNote('');
+    setEditing(false); setDraft(''); setNames({}); setNote(''); setAskReopen(false);
     api.doc(docId).then((d) => {
       setDoc(d);
       setDocType(d.doc_type ?? '');
@@ -281,6 +282,31 @@ export default function ReviewPage() {
     }
   };
 
+  // 재검수: 저장·반려된 문서 → 검수 대기 (저장된 건 검색에서 빠짐). 같은 화면에서 바로 고치고 다시 승인
+  const reopen = async () => {
+    if (!doc) return;
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api.reopenDoc(doc.id);
+      const d = await api.doc(doc.id);
+      setDoc(d);
+      setDocType(d.doc_type ?? '');
+      setSpans([...d.spans].sort((a, b) => a.start - b.start));
+      setLinks(d.links);
+      setChoices({});
+      api.jobDocs(d.job_id).then(setSiblings).catch(() => {});
+      setNote(r.from === 'stored'
+        ? '검수 대기로 돌렸어요. 저장된 문서는 검색에서 뺐어요. 고친 뒤 다시 승인하면 저장돼요.'
+        : '검수 대기로 돌렸어요. 고친 뒤 승인하면 저장돼요.');
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+      setAskReopen(false);
+    }
+  };
+
   if (!doc) return <section className="panel page">{error ? <div className="alert alert-bad">{error}</div> : <p className="muted">불러오는 중…</p>}</section>;
 
   const autoType = doc.meta?.doc_type_auto as { doc_type: string; score: number; second: string | null; second_score: number | null } | undefined;
@@ -364,6 +390,14 @@ export default function ReviewPage() {
       </section>
 
       <aside className="panel side side-wide stack">
+        {(doc.status === 'stored' || doc.status === 'rejected') && (
+          <div>
+            <button className="btn" style={{ width: '100%' }} disabled={busy} onClick={() => setAskReopen(true)}>
+              <RotateCcw size={14} aria-hidden /> 재검수
+            </button>
+            <p className="small muted" style={{ marginTop: 6 }}>사람 검수로 다시 넘겨요. 다시 승인해야 저장돼요.</p>
+          </div>
+        )}
         <div>
           <h3 style={{ marginBottom: 6 }}>문서 종류</h3>
           {editable
@@ -412,6 +446,7 @@ export default function ReviewPage() {
         {editable && doc.review?.needs_review && (
           <div className="review-why">
             <h3 style={{ marginBottom: 6 }}><AlertTriangle size={15} aria-hidden /> 확인이 필요한 곳</h3>
+            {doc.review.reopened && <p className="small">재검수로 돌아온 문서예요 ({doc.review.reopened.from === 'stored' ? '저장됨' : '반려'}에서). 전체를 다시 확인해 주세요.</p>}
             {likelyFp.length > 0 && (
               <div className="likely-fp">
                 <div className="row">
@@ -515,6 +550,15 @@ export default function ReviewPage() {
           </div>
         )}
       </aside>
+
+      {askReopen && (
+        <ConfirmDialog title={`${doc.doc_id} 재검수`} confirmLabel={busy ? '넘기는 중…' : '재검수'} busy={busy}
+                       message={doc.status === 'stored'
+                         ? <>이 문서를 사람 검수로 다시 넘길까요?<br />저장된 문서는 검색에서 지워지고, 다시 승인할 때까지 답변에 쓰이지 않아요. 원문과 지금 개인정보 표시는 그대로 남아요.</>
+                         : <>반려한 문서를 사람 검수로 다시 넘길까요?<br />원문과 개인정보 표시는 그대로 남아요.</>}
+                       onCancel={() => { if (!busy) setAskReopen(false); }}
+                       onConfirm={reopen} />
+      )}
 
       {leaveTo && (
         <ConfirmDialog title="저장하지 않은 수정" confirmLabel="이동" danger

@@ -177,3 +177,71 @@ def test_auto_approve(created, monkeypatch):
     doc = open_doc(st["R"]["id"])
     assert doc["review"]["needs_review"] and any(f["flag"] == "rule_added" for f in doc["review"]["flags"])
     assert client.get(f"/internal/ingest/jobs/{job_id}", headers=H).json()["auto_approved"] == 1
+
+
+def reopen(sid):
+    return client.post(f"/internal/ingest/docs/{sid}/reopen", headers=H, json={"actor": "reviewer@saebom.test"})
+
+
+def chunk_count(doc_id):
+    with db.rag_conn() as rc, rc.cursor() as cur:
+        cur.execute("SELECT count(*) FROM rag.chunks WHERE doc_id = %s", (doc_id,))
+        return cur.fetchone()[0]
+
+
+def test_reopen_stored(created):
+    """재검수: 저장된 문서 → 검색에서 빠지고 검수 대기, 원문·마지막 구간은 남음 → 다시 승인하면 다시 저장"""
+    text = f"고객명: {NAME}\n연락처: 010-4412-9035\n예금 해지 문의."
+    _, [d] = upload(created, "text", text)
+    doc = open_doc(d["id"])
+    spans = [s for s in doc["spans"] if s["label"] != "phone_number"]   # 검수자가 일부러 하나 뺌
+    assert approve(d["id"], spans).status_code == 200
+    assert chunk_count(doc["doc_id"]) > 0
+
+    r = reopen(d["id"])
+    assert r.status_code == 200, r.text
+    assert r.json()["from"] == "stored" and r.json()["removed"]["chunks"] > 0
+    assert chunk_count(doc["doc_id"]) == 0                        # 검색에서 빠짐
+    again = open_doc(d["id"])
+    assert again["status"] == "pending" and again["approved_by"] is None
+    assert again["text"] == text                                   # 원문 남음
+    assert {(s["label"], s["start"]) for s in again["spans"]} == {(s["label"], s["start"]) for s in spans}  # 마지막 구간
+    assert again["review"]["reopened"] == {"from": "stored"}
+
+    assert reopen(d["id"]).status_code == 409                      # 이미 검수 대기
+    r2 = approve(d["id"], doc["spans"])                            # 이번엔 전화번호까지 넣어 다시 승인
+    assert r2.status_code == 200, r2.text
+    assert chunk_count(doc["doc_id"]) > 0
+    with db.rag_conn() as rc, rc.cursor() as cur:
+        cur.execute("SELECT masked_text FROM rag.chunks WHERE doc_id = %s", (doc["doc_id"],))
+        assert all("4412" not in t and NAME not in t for (t,) in cur.fetchall())
+    with db.vault_conn() as vc, vc.cursor() as cur:
+        cur.execute("SELECT action FROM vault.review_log WHERE staging_doc_id = %s ORDER BY id", (d["id"],))
+        actions = [a for (a,) in cur.fetchall()]
+    assert actions.count("reopen") == 1 and actions.count("approve") == 2
+
+
+def test_reopen_rejected_and_auto(created, monkeypatch):
+    """반려 문서도 검수 대기로. 자동 저장 문서도 재검수하면 사람 승인 전까지 저장 안 됨"""
+    _, [d] = upload(created, "text", f"{NAME} 고객 메모 (중복 아님)")
+    client.post(f"/internal/ingest/docs/{d['id']}/review", headers=H,
+                json={"actor": "reviewer@saebom.test", "action": "reject", "reason": "실수로 반려"})
+    r = reopen(d["id"])
+    assert r.status_code == 200 and r.json()["from"] == "rejected" and r.json()["removed"] is None
+    assert open_doc(d["id"])["status"] == "pending"
+
+    monkeypatch.setattr(config, "AUTO_APPROVE", True)
+    plain = "지점 업무 안내: 다음 주 화요일부터 상담 창구가 2층으로 옮겨집니다."
+    job_id, [a] = upload(created, "jsonl", json.dumps({"id": "P2", "text": plain}, ensure_ascii=False))
+    assert (a["status"], a["approved_by"]) == ("stored", "auto")
+    r = reopen(a["id"])
+    assert r.status_code == 200, r.text
+    assert r.json()["from"] == "stored"
+    after = open_doc(a["id"])
+    assert after["status"] == "pending" and after["approved_by"] is None   # 자동 저장으로 돌아가지 않음
+    assert chunk_count(after["doc_id"]) == 0
+    assert client.get(f"/internal/ingest/jobs/{job_id}", headers=H).json()["auto_approved"] == 0
+
+
+def test_reopen_missing():
+    assert reopen(10**12).status_code == 404

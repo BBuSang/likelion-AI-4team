@@ -108,6 +108,12 @@ public class IngestController {
         return ai.postJson("/ingest/jobs/" + id + "/cancel", Map.of("actor", me.getEmail()));
     }
 
+    /** 재검수: 저장·반려된 문서 1건을 검수 대기로. 다시 승인해야만 저장됨 */
+    @PostMapping("/docs/{id}/reopen")
+    public JsonNode reopenDoc(@AuthenticationPrincipal UD me, @PathVariable long id) {
+        return ai.postJson("/ingest/docs/" + id + "/reopen", Map.of("actor", me.getEmail()));
+    }
+
     @GetMapping("/jobs/{id}/docs")
     public JsonNode docs(@PathVariable long id) {
         return ai.getJson("/ingest/jobs/" + id + "/docs", Map.of());
