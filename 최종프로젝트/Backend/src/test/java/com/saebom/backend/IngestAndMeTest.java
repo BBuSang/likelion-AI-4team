@@ -81,6 +81,42 @@ class IngestAndMeTest {
     }
 
     @Test
+    void leadSeesOnlyOwnUploads() throws Exception {
+        staff("lead2@ingest.test", Role.LEAD);
+        staff("auditor2@ingest.test", Role.AUDITOR);
+        String lead = token("lead2@ingest.test", "password123");
+        when(ai.getJson(anyString(), any())).thenReturn(om.readTree("{}"));
+        when(ai.postJson(anyString(), any())).thenReturn(om.readTree("{}"));
+        for (String key : new String[]{"job_id", "staging_id"}) {
+            when(ai.getJson("/ingest/owner", Map.of(key, 1L))).thenReturn(om.readTree("{\"uploader\":\"lead2@ingest.test\"}"));
+            when(ai.getJson("/ingest/owner", Map.of(key, 2L))).thenReturn(om.readTree("{\"uploader\":\"other@ingest.test\"}"));
+        }
+        // 목록은 본인 것만 달라고 함
+        mvc.perform(get("/api/ingest/jobs").header("Authorization", "Bearer " + lead)).andExpect(status().isOk());
+        verify(ai).getJson("/ingest/jobs", Map.of("limit", 50, "uploader", "lead2@ingest.test"));
+
+        Map<String, Object> review = Map.of("action", "reject"), text = Map.of("text", "글"), preview = Map.of();
+        for (String who : new String[]{"lead2@ingest.test", "auditor2@ingest.test"}) {
+            String t = token(who, "password123");
+            for (int id = 1; id <= 2; id++) {
+                boolean ok = id == 1 || who.startsWith("auditor");   // 남의 업로드는 감사만
+                var want = ok ? status().isOk() : status().isNotFound();
+                for (String path : new String[]{"/jobs/" + id, "/jobs/" + id + "/docs", "/docs/" + id})
+                    mvc.perform(get("/api/ingest" + path).header("Authorization", "Bearer " + t)).andExpect(want);
+                send(post("/api/ingest/jobs/" + id + "/cancel"), Map.of(), t).andExpect(want);
+                send(post("/api/ingest/docs/" + id + "/review"), review, t).andExpect(want);
+                send(post("/api/ingest/docs/" + id + "/text"), text, t).andExpect(want);
+                send(post("/api/ingest/docs/" + id + "/preview-links"), preview, t).andExpect(want);
+            }
+            if (who.startsWith("lead")) {    // 막힌 요청은 AI 로 안 감
+                verify(ai, never()).postJson(startsWith("/ingest/jobs/2"), any());
+                verify(ai, never()).postJson(startsWith("/ingest/docs/2"), any());
+                verify(ai, never()).getJson(startsWith("/ingest/docs/2"), any());
+            }
+        }
+    }
+
+    @Test
     void ingestIsAdminOnlyAndUsesAccountEmail() throws Exception {
         staff("worker@ingest.test");
         String worker = token("worker@ingest.test", "password123");

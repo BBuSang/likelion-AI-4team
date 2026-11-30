@@ -414,6 +414,12 @@ def complete_spans(text, spans):
     return sorted(out, key=lambda s: (s["start"], s["end"]))
 
 
+def is_form_word(w):
+    """양식의 역할·결재 말 (날짜·자리 말이 붙은 것도: 기안일, 승인자)"""
+    w = w.strip()
+    return w in _ROLE_NOUNS | _FORM_WORDS or re.sub(r"(?:일자|일시|일|자|란)$", "", w) in _FORM_WORDS
+
+
 def detect_output(text):
     """출력 재검사용 탐지 (LLM 답변). 적재용 detect() 와 다르게 정상 답변을 가리지 않는 쪽을 우선한다.
       - 이름: 토큰 분류 모델만. 규칙 기반은 LLM 답변의 '위임인'·'송금인'·'인사팀' 같은 항목 이름을 이름으로 잡음

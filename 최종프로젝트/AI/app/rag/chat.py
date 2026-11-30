@@ -32,13 +32,16 @@ SYSTEM = (
     "2. 근거 문서는 대괄호로 문서 ID 를 적으세요. [문서]에 있는 ID 만 쓰세요.\n"
     "3. 질문이 '내역·기록·건을 찾아줘'처럼 문서를 찾거나 '~건 있어?', '~건 있으면'처럼 그런 건이 있는지 묻는 것이면, "
     "[문서]에 그런 건이 있을 때 맨 앞 결론에 몇 건이 있고 무슨 일인지 한 문장으로 쓰고, 상세 설명에 관련 문서마다 한 줄씩 "
-    "'[문서 ID] 문서 종류 — 핵심 내용(무슨 일, 결과·상태, 날짜)' 형식으로 요약하세요. 번호나 ID 만 나열하지 마세요.\n"
+    "'[문서 ID] 문서 종류 — 핵심 내용(무슨 일, 결과·상태, 날짜)' 형식으로 요약하세요. 번호나 ID 만 나열하지 마세요. "
+    "제목 줄의 날짜가 그 문서의 날짜입니다. 날짜·결과가 문서에 없으면 그 부분을 빼고 쓰고, '날짜 미기재'·'결과는 기재되어 있지 않음' 같은 말은 쓰지 마세요"
+    "(질문이 날짜·결과를 물었을 때만 예외).\n"
     "4. 질문에 토큰(예: <PERSON_…>)이 있으면, 문서에서 그 토큰과 똑같은 토큰이 나오는 줄·문장을 찾아 "
     "그 줄의 내용(문의·업무 종류, 처리 상태, 특이사항)으로 답하세요. 같은 문서의 다른 사람 이야기는 섞지 마세요.\n"
     "5. 질문과 관련 없는 문서는 빼고, 뺀 문서의 ID 나 뺀 이유는 답변에 아예 쓰지 마세요. "
     "관련 문서가 하나도 없으면 '관련 문서에서 찾을 수 없습니다'라고 답하세요.\n"
     "6. 문서 머리의 (검색 근거: …)는 검색 시스템이 가명처리 전 값으로 확인한 사실입니다. 예를 들어 주소가 "
     "<ADDRESS_…> 로 가려져 있어도 '질문의 지역과 같은 지역의 주소가 있음'이면 그 지역 문서로 보고 답하세요.\n"
+    + answer_format.FACT_RULES.format(a=7, b=8, c=9)
     + answer_format.rules("[H0071]처럼 문서 ID", "관련 문서에서 찾을 수 없습니다")
 )
 
@@ -48,11 +51,104 @@ def _context(docs):
     parts = []
     for d in docs:
         why = f" (검색 근거: {'; '.join(d['reasons'])})" if d.get("reasons") else ""
-        parts.append(f"[{d['doc_id']}]{why}\n{d['masked_text']}")
+        day = doc_date(d["masked_text"])
+        parts.append(f"[{d['doc_id']}]{f' (문서 날짜: {day})' if day else ''}{why}\n{d['masked_text']}")
     return "\n\n".join(parts)
+
+
+# ── 한 사람(고객)의 기록 모두 보기 ─────────────────────────────
+# 상담원은 고객을 알고 묻는데 근거가 3건뿐이라 이력이 빠지고, 물은 주제만 없어도 '없다'고만 답하던 것 (강사 피드백, 96장)
+MAX_CONTEXT_EXTRA = 15   # LLM 에 더 넘기는 문서 수 (그 사람이 나오는 줄만)
+EXTRACT_CHARS = 450
+MAX_LIST = 20            # 코드가 붙이는 기록 목록의 최대 줄 수
+# 이력 질문에서 빼고 남는 말이 없으면 '두루 찾는' 질문. 남는 말이 있으면(카드 배송·지점·한도 …) 주제를 콕 집은 질문
+_LIST_WORD = re.compile(r"이력|내역|기록|문서|자료|정보|전체|전부|모두|요약|정리|관련|대해|문의|상담|다\s*(?:보여|알려|찾)|뭐|무엇|무슨|어떤|건")
+_LIST_FILLER = re.compile(r"<[A-Z_]+_[0-9A-Za-z]+>|" + "|".join(sorted((
+    "이력 내역 기록 문서 자료 정보 내용 전부 모두 전체 요약 정리 관련 대해서 대해 관해 문의 상담 요청 고객 직원 담당자 담당 상담원 님 씨 사원 주임 대리 과장 차장 부장 팀장 책임 매니저 보여 알려 찾아 검색 조회 해 줘 주세요 줄래 있어 있나 있는지 있으면 했 "
+    "했어 했던 지 뭐 무엇 무슨 어떤 건 것 거 들 다 좀 혹시 예전 지난 최근 이전 과거 그동안 지금까지 일 수 전화 왔는데 지금 맡은 처리한 담당한 다른").split(), key=len, reverse=True))  # 긴 말부터 ('지난' 이 '지' 로 먼저 잘리지 않게)
+    + r"|[을를이가은는의에서도만과와로으요야니까어나]|[^가-힣A-Za-z0-9]")
+_DATE = re.compile(r"20\d\d[-./년]\s?\d{1,2}[-./월]\s?\d{1,2}일?")
+_DOC_DATE = re.compile(r"(?:날짜|신청일자?|작성일자?|접수일자?|기안일자?|등록일자?|발송일자?|처리일자?|상담일자?|일시|일자|작성)\s*[:：]\s*(20\d\d[-./년]\s?\d{1,2}[-./월]\s?\d{1,2}일?)")
+
+
+def list_intent(masked_q, docs):
+    """그 사람의 기록을 두루 찾는 질문인가 (이름만 · 이력 · 요약 · 다 보여줘). 문서 종류를 콕 집은 질문은 아님"""
+    from app.agents.router import name_only
+    q = masked_q.split("\n(참고:")[0].strip()
+    if name_only(q):
+        return True
+    return bool(_LIST_WORD.search(q)) and not any(d.get("type_hit") for d in docs) and not _LIST_FILLER.sub("", q)
+
+
+def doc_texts(doc_ids):
+    """문서 전체 글 (조각을 이어 붙임). 검색은 문서마다 조각 하나만 돌려주는데, 그 조각엔 제목·날짜·결과가 없을 수 있어
+    LLM 이 '날짜 미기재'·'처리 결과 없음'이라고 틀리게 답함 (97장). 검색이 이미 권한으로 거른 문서 ID 만 넘길 것"""
+    from app.core import db
+    out = {}
+    try:
+        with db.rag_conn() as conn:
+            for d, t in conn.execute("SELECT doc_id, masked_text FROM rag.chunks WHERE doc_id = ANY(%s) ORDER BY doc_id, chunk_idx",
+                                     (list(doc_ids),)).fetchall():
+                out[d] = f"{out[d]}\n{t}" if d in out else t
+    except Exception:  # 못 읽으면 검색이 준 조각 그대로
+        return {}
+    return out
+
+
+FULL_CHARS = 1500        # 이보다 짧은 문서는 통째로
+MANY_PEOPLE = 6          # 사람이 이보다 많은 목록·일지는 질문의 사람 줄만 (옆 줄의 시각·카드번호를 섞어 읽는 것 방지)
+
+
+def compose(d, full, people):
+    """LLM 에 넘길 문서 글: 짧으면 통째로, 여러 사람의 목록·긴 문서는 제목 + 질문의 사람이 나오는 줄, 사람이 없으면 제목 + 찾은 조각"""
+    text = full or d["masked_text"]
+    mine = [t for t in people if t in text]
+    if mine and (len(text) > FULL_CHARS or len(set(_PERSON_TOKEN.findall(text))) > MANY_PEOPLE):
+        return _extract(dict(d, masked_text=text), mine)
+    if len(text) <= FULL_CHARS:
+        return text
+    head = "\n".join(text.split("\n")[:2])
+    return d["masked_text"] if d["masked_text"].startswith(head) else f"{head}\n…\n{d['masked_text']}"
+
+
+def _extract(d, people):
+    """문서에서 그 사람이 나오는 줄만 (표면 머리줄도). 짧은 문서는 통째로"""
+    text = d["masked_text"]
+    if not people or (len(text) <= EXTRACT_CHARS and len(set(_PERSON_TOKEN.findall(text))) <= MANY_PEOPLE):
+        return text
+    lines = text.split("\n")
+    keep = {0}
+    for i, ln in enumerate(lines):
+        if any(t in ln for t in people):
+            keep.add(i)
+            if not ln.lstrip().startswith("|") and i + 1 < len(lines) and not _PERSON_TOKEN.search(lines[i + 1]):
+                keep.add(i + 1)  # 이어지는 설명 줄. 다른 사람이 나오는 줄은 그 사람 일이므로 안 넣음
+            if ln.lstrip().startswith("|"):
+                head = i
+                while head > 0 and lines[head - 1].lstrip().startswith("|"):
+                    head -= 1
+                keep.add(head)
+    return "\n".join(lines[i] for i in sorted(keep))[:EXTRACT_CHARS * 2]
+
+
+def doc_date(text):
+    """문서 자체의 날짜만 (제목 줄, 또는 작성·접수·일시처럼 날짜 이름이 붙은 것). 본문 속 날짜(해지 요청일·발인 등)는 문서 날짜로 보이면 틀리므로 안 씀"""
+    head, _, body = text.partition("\n")
+    m = _DATE.search(head) or _DOC_DATE.search(body)
+    return (m.group(1) if m.re is _DOC_DATE else m.group()) if m else None
+
+
+def record_lines(docs, limit=MAX_LIST):
+    """기록 목록 (코드가 만듦 — LLM 이 빠뜨리지 않게): [문서 ID] 종류 · 날짜"""
+    lines = [f"- [{d['doc_id']}] {d.get('doc_type') or '문서'}{' · ' + dt if (dt := doc_date(d['masked_text'])) else ''}" for d in docs[:limit]]
+    return lines + ([f"- 외 {len(docs) - limit}건"] if len(docs) > limit else [])
+
+
 UNVERIFIED = "[확인 안 된 토큰]"
 # 대소문자가 바뀐 토큰까지 잡으려고 검사용은 대소문자 무시
 _ANY_TOKEN = re.compile(r"<[A-Za-z_]+_[0-9A-Za-z]+>")
+_BRACKET_TOKEN = re.compile(r"\[([A-Z_]+_[0-9a-f]{8})\]")  # LLM 이 꺾쇠를 대괄호로 바꿔 쓴 토큰
+_CUT_TOKEN = re.compile(r"(<[A-Z_]+_[0-9a-f]{8})(?![0-9A-Za-z>])")
 _MARKDOWN = re.compile(r"[*#`>|]")
 
 
@@ -61,6 +157,8 @@ def check_output(answer_text, allowed_tokens, safe_words=(), skip_labels=()):
     safe_words: 개인정보가 아닌 걸 아는 말 (문서 종류 이름). '한도하향통지'를 모델이 이름으로 잡아 가리던 오탐 방지 (19장)
     skip_labels: 이 라벨은 가리지 않음. 공개 자료만 쓴 답은 이름을 안 가림 — 질문의 이름은 공개 RAG 로 가기 전에 지우고
     공개 자료엔 고객 이름이 없어서, 잡히는 건 '후보 조문'의 '조문' 같은 오탐뿐. 번호·이메일 모양은 그대로 검사"""
+    answer_text = _CUT_TOKEN.sub(lambda m: m.group(1) + ">", answer_text)  # LLM 이 닫는 꺾쇠를 빠뜨린 토큰('<CARD_dbc48d1a)')
+    answer_text = _BRACKET_TOKEN.sub(lambda m: f"<{m.group(1)}>" if f"<{m.group(1)}>" in allowed_tokens else m.group(), answer_text)
     bad = sorted({t for t in _ANY_TOKEN.findall(answer_text) if t not in allowed_tokens})
     fixed = answer_text
     for t in bad:
@@ -72,6 +170,8 @@ def check_output(answer_text, allowed_tokens, safe_words=(), skip_labels=()):
         probe = probe.replace(w, " " * len(w))
     # 적재용 detect() 대신 출력용 detect_output() (이름은 모델만 → '위임인'·'인사팀' 같은 오탐 방지)
     spans = [s for s in pii_pipeline.detect_output(probe) if probe[s["start"]:s["end"]].strip() and s["label"] not in skip_labels]
+    # 결재 양식의 말('기안', '기안일')을 이름으로 잡아 '<PERSON_…>은 2026.10.04' 로 보이던 오탐 (96장)
+    spans = [s for s in spans if s["label"] != "person" or not pii_pipeline.is_form_word(probe[s["start"]:s["end"]])]
     raw = [{"label": s["label"], "text": probe[s["start"]:s["end"]]} for s in spans]
     if spans:
         fixed, _ = pii_pipeline.pseudonymize(fixed, spans)
@@ -206,6 +306,28 @@ def _complete(masked_q, context, model, on_delta=None, note=None):
     return text
 
 
+def gather(query, k, user, pinned=None, **kw):
+    """사내 근거 모으기 (사내만 답하는 경로와 사내+공개 종합이 같이 씀). 반환 dict:
+    masked_q, q_tokens / cands 동명이인 판단용 상위 후보 / docs 근거 문서(전체 글) / more 그 사람의 나머지 문서 /
+    person_docs 그 사람이 나오는 문서 모두 / context LLM 에 넘길 문서(제목 + 그 사람 줄)"""
+    masked_q, q_tokens, cands = search(query, k * 2, user=user, pinned=pinned, all_person_docs=config.PERSON_DOCS, **kw)  # pinned: 멀티턴에서 고정된 사람
+    all_cands, cands = cands, [d for d in cands if not d.get("extra")]
+    docs = select_docs(cands, k)
+    person_docs = [d for d in all_cands if d.get("person_hit") and config.PERSON_DOCS]  # 질문의 사람이 나오는 문서 모두 (볼 수 있는 것만)
+    more = [d for d in person_docs if d["doc_id"] not in {x["doc_id"] for x in docs}]
+    people = set(_PERSON_TOKEN.findall(masked_q))
+    full = doc_texts([d["doc_id"] for d in docs + more])
+    context = [dict(d, masked_text=compose(d, full.get(d["doc_id"]), people)) for d in docs]
+    context += [dict(d, masked_text=_extract(dict(d, masked_text=full.get(d["doc_id"], d["masked_text"])), people)) for d in more[:MAX_CONTEXT_EXTRA]]
+    # 화면 근거 문서·기록 목록 날짜도 전체 글로
+    docs, more, person_docs = ([dict(d, masked_text=full.get(d["doc_id"], d["masked_text"])) for d in ds] for ds in (docs, more, person_docs))
+    return {"masked_q": masked_q, "q_tokens": q_tokens, "cands": cands, "docs": docs, "more": more, "person_docs": person_docs, "context": context}
+
+
+def cited_ids(text):
+    return set(re.findall(r"\[(" + DOC_ID + r")\]", text or ""))
+
+
 def answer(query, k=3, model=None, mode="hybrid", embed_retries=None, rerank=None, on_delta=None, user=access.SYSTEM,
            note=None, pinned=None):
     """user: 묻는 사람 {emp_id, team, role} — 검색 단계에서 권한 밖 문서를 거름.
@@ -215,12 +337,15 @@ def answer(query, k=3, model=None, mode="hybrid", embed_retries=None, rerank=Non
     from app.agents import progress  # 스트리밍 단계 알림 (스트리밍이 아니면 아무 일 없음)
     t0 = time.perf_counter()
     progress.step("search", sources=["internal"])
-    masked_q, q_tokens, cands = search(query, k * 2, mode=mode, embed_retries=embed_retries, rerank=rerank, user=user,
-                                       pinned=pinned)  # 멀티턴: 앞 답변이 가리킨 사람 고정
-    docs = select_docs(cands, k)
+    g = gather(query, k, user, pinned, mode=mode, embed_retries=embed_retries, rerank=rerank)
+    masked_q, q_tokens, cands, docs, more, person_docs = (g[x] for x in ("masked_q", "q_tokens", "cands", "docs", "more", "person_docs"))
     progress.done("search", counts={"internal": len(docs)})
     t_search = time.perf_counter() - t0
-    context, g1 = pii_pipeline.guard(_context(docs))  # 적재 때 이미 가렸지만, LLM 로 보내기 직전에 한 번 더
+    listing = bool(person_docs) and list_intent(masked_q, docs)
+    if listing and len(person_docs) > 1:
+        note = ((note + " ") if note else "") + (f"질문은 한 사람의 기록을 두루 찾는 것입니다. [문서] {len(g['context'])}건 중 그 사람의 기록을 "
+                                                 "빠짐없이 한 줄씩 쓰세요.")
+    context, g1 = pii_pipeline.guard(_context(g["context"]))  # 적재 때 이미 가렸지만, LLM 로 보내기 직전에 한 번 더
     masked_q, g2 = pii_pipeline.guard(masked_q)
     result = {"masked_query": masked_q, "query_tokens": q_tokens, "docs": docs, "answer": None,
               "raw_answer": None, "check": None, "model": model or config.LLM_MODEL,
@@ -250,8 +375,22 @@ def answer(query, k=3, model=None, mode="hybrid", embed_retries=None, rerank=Non
     result["raw_answer"] = raw
     # 못 찾았으면 권한 범위를 알려 주는 고정 문구로 (권한 밖이라 안 보인 걸 버그로 오해하던 것)
     result["not_found"] = is_not_found(result["answer"])
-    if result["not_found"] and not user.get("system"):
+    cited = cited_ids(result["answer"])
+    if person_docs and (result["not_found"] or not cited):
+        # 물은 내용은 못 찾았어도 그 사람의 기록은 있음 → '없다'로 끝내지 않고 무엇이 있는지 알려 줌
+        head = "질문하신 내용은 기록에서 확인되지 않았습니다." if result["not_found"] else result["answer"].rstrip()
+        result["answer"] = "\n".join([f"{head} 이 사람이 나오는 기록은 {len(person_docs)}건 있습니다.", "", answer_format.HEAD_DETAIL]
+                                     + record_lines(person_docs))
+        result["not_found"], result["docs"] = False, person_docs
+    elif result["not_found"] and not user.get("system"):
         result["answer"] = access.not_found_text(user)
+    elif listing:
+        left = [d for d in person_docs if d["doc_id"] not in cited]
+        if left:
+            result["answer"] = "\n".join([result["answer"].rstrip(), "", f"### 그 밖에 이 사람이 나오는 기록 {len(left)}건"] + record_lines(left))
+        result["docs"] = docs + more
+    else:
+        result["docs"] = docs + [d for d in more if d["doc_id"] in cited]
     result["timing"]["check"] = time.perf_counter() - t2
     return result
 

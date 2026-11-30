@@ -36,14 +36,14 @@ class Turn(BaseModel):
     """같은 대화의 앞 턴. Spring 이 DB 에서 꺼내 넘김 — 화면이 보낸 값이 아님"""
     query: Optional[str] = Field(default=None, max_length=1000)   # 원문 질문 (이 서버 안에서 토큰 되돌리기에만)
     masked_query: str = Field(max_length=2000)
-    answer: Optional[str] = Field(default=None, max_length=20_000)  # 토큰 상태 답변 (다시 쓰기엔 앞 300자만)
+    answer: Optional[str] = Field(default=None, max_length=20_000)  # 토큰 상태 답변 (다시 쓰기엔 결론과 인용 문서만, 최근 2턴은 300자)
 
 
 class AskRequest(BaseModel):
     user: User
     query: str = Field(min_length=1, max_length=1000)
     k: int = Field(default=3, ge=1, le=10)
-    history: List[Turn] = Field(default_factory=list, max_length=5)
+    history: List[Turn] = Field(default_factory=list, max_length=100)
 
 
 class RestoreRequest(BaseModel):

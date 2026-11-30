@@ -66,6 +66,7 @@ DOC_TYPE_MODE = env("DOC_TYPE_MODE", "both")  # dict = 손으로 만든 단어 �
 DOC_TYPE_MARGIN = float(env("DOC_TYPE_MARGIN", "0"))  # centroid: 1위 종류가 2위보다 이만큼 가까울 때만
 QUERY_REGION_FILTER = env("QUERY_REGION_FILTER", "1") == "1"  # 질의에서 지역명을 이름으로 잡은 것 거르기
 SELECT_FULL_MATCH = env("SELECT_FULL_MATCH", "1") == "1"  # LLM 에 조건을 다 맞춘 문서만 넘기기 (chat.py)
+PERSON_DOCS = env("PERSON_DOCS", "1") == "1"  # 질문에 사람이 한 명이면 그 사람의 기록을 모두 답변 근거로 (96장)
 API_GUARD = env("API_GUARD", "1") == "1"  # API 로 보내기 직전 남은 번호·이메일 모양 가리기 (pii_pipeline.guard)
 ASK_BACK = env("ASK_BACK", "1") == "1"  # 동명이인을 질의 단서로 못 고르면 LLM 대신 되묻기 (chat.py)
 SOFT_HOMONYM = env("SOFT_HOMONYM", "0") == "1"  # 다른 사람이라는 증거가 없는 같은 이름 확정 인물은 0.3 대신 0.7 (search._choose_person). 17장: 효과 없어 기본 끔

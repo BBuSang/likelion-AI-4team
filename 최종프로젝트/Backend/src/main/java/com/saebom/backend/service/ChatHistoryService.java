@@ -34,8 +34,8 @@ public class ChatHistoryService {
 
     static final int LIST_LIMIT = 100;
     static final int TITLE_LEN = 60;
-    static final int HISTORY_TURNS = 2;     // 멀티턴: AI 에 넘길 앞 턴 수
-    static final int ANSWER_CHARS = 1000;   // 앞 답변은 이만큼만 (AI 는 다시 쓰기에 300자만 씀)
+    static final int HISTORY_TURNS = 100;   // 멀티턴: AI 에 넘길 앞 턴 수 (채팅방 전체, AI MAX_TURNS 와 같음)
+    static final int ANSWER_CHARS = 1000;   // 앞 답변은 이만큼만 (AI 는 결론과 인용 문서만 쓰고, 최근 2턴은 300자)
 
     private final ChatConversationRepository convs;
     private final ChatMessageRepository msgs;
@@ -97,7 +97,7 @@ public class ChatHistoryService {
     }
 
     /**
-     * 멀티턴: 이 대화의 최근 HISTORY_TURNS 턴을 AI 에 넘길 모양으로. 남의 대화면 404 (AI 부르기 전).
+     * 멀티턴: 이 대화의 턴(최대 HISTORY_TURNS)을 AI 에 넘길 모양으로. 남의 대화면 404 (AI 부르기 전).
      * 원문 질문은 암호문을 풀어 AI 서버로만 (토큰 되돌리기용, 외부 LLM 엔 안 감). 답변은 토큰 상태, 앞 ANSWER_CHARS 자만
      */
     @Transactional(readOnly = true)

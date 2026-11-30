@@ -114,23 +114,23 @@ class ChatHistoryTest {
 
     @Test
     void sendsRecentTurnsWithRawQuestionToAi() throws Exception {
-        // 멀티턴: 같은 대화의 앞 턴을 AI 에 넘김 — 원문 질문(풀어서)·가명처리된 질문·토큰 상태 답변, 최근 2턴만
+        // 멀티턴: 같은 대화의 앞 턴을 AI 에 넘김 — 원문 질문(풀어서)·가명처리된 질문·토큰 상태 답변, 채팅방 전체
         String me = login("h6@history.test", "E966");
         long conv = newConv(me);
         when(ai.ask(any(), anyString(), anyInt(), anyList())).thenReturn(answer("<PERSON_ab12cd34> 고객 우편물 반송"));
-        for (String q : List.of("황시온 고객 우편물 반송", "그 고객 연락처 변경도 있어?", "그럼 민원은?")) {
+        for (String q : List.of("황시온 고객 우편물 반송", "그 고객 연락처 변경도 있어?", "그럼 민원은?", "처음에 물어본 고객은?")) {
             send(post("/api/chat/ask"), Map.of("query", q, "conversationId", conv), me).andExpect(status().isOk());
         }
         @SuppressWarnings("unchecked")
         org.mockito.ArgumentCaptor<List<AiClient.Turn>> cap = org.mockito.ArgumentCaptor.forClass(List.class);
-        verify(ai, times(3)).ask(any(), anyString(), anyInt(), cap.capture());
+        verify(ai, times(4)).ask(any(), anyString(), anyInt(), cap.capture());
         assertThat(cap.getAllValues().get(0)).isEmpty();                  // 첫 질문: 앞 대화 없음
         assertThat(cap.getAllValues().get(1)).hasSize(1);
         assertThat(cap.getAllValues().get(1).get(0).query()).isEqualTo("황시온 고객 우편물 반송");
         assertThat(cap.getAllValues().get(1).get(0).maskedQuery()).isEqualTo("<PERSON_ab12cd34> 고객 우편물 반송");
         assertThat(cap.getAllValues().get(1).get(0).answer()).isEqualTo("<PERSON_ab12cd34> 고객 반송 처리 완료 [H1]");
-        assertThat(cap.getAllValues().get(2)).extracting(AiClient.Turn::query)   // 최근 2턴, 오래된 것부터
-                .containsExactly("황시온 고객 우편물 반송", "그 고객 연락처 변경도 있어?");
+        assertThat(cap.getAllValues().get(3)).extracting(AiClient.Turn::query)   // 앞 턴 모두, 오래된 것부터
+                .containsExactly("황시온 고객 우편물 반송", "그 고객 연락처 변경도 있어?", "그럼 민원은?");
         // 대화 번호 없이 물으면 앞 대화도 없음
         send(post("/api/chat/ask"), Map.of("query", "x"), me).andExpect(status().isOk());
         verify(ai).ask(any(), eq("x"), anyInt(), eq(List.of()));
