@@ -1,6 +1,6 @@
 """금융상품 RAG 색인·검색.
 
-검색 대상 (메모리 색인, DB 없음): 문서 청크 2,218 + 공통 조항 216 + 용어 23
+검색 대상 (메모리 색인, DB 없음): 문서 청크 2,212 + 공통 조항 192 + 용어 29
   데이터 data/public_rag/product/  meta/*.csv (상품 391 · 문서 247 · 상품↔문서 · 문서↔공통 조항 · 판매 중지 1,338)
                                     chunks/*.jsonl (은행 문서 원문, git 제외) · vectors.npz (KURE-v1, scripts/build_product_vectors.py)
 
@@ -132,7 +132,7 @@ def items_texts():
     items = []
     for c in _jsonl(CHUNKS / "chunks.jsonl"):
         items.append({"kind": "chunk", "doc_id": c["doc_id"], "seqs": set(json.loads(c["section_seqs"]) if isinstance(c["section_seqs"], str) else c["section_seqs"]),
-                      "text": c["embed_text"]})
+                      "text": c["embed_text"], "display": c.get("display")})
     for c in _jsonl(CHUNKS / "clauses.jsonl"):
         items.append({"kind": "clause", "clause_id": int(c["clause_id"]), "text": c["embed_text"]})
     for g in _jsonl(CHUNKS / "glossary.jsonl"):
@@ -484,7 +484,9 @@ class ProductIndex:
 
     def rerank_score(self, q, cand):
         """후보마다 0~3점 (점수 높은 순, 같으면 원래 순위)"""
-        key = text_hash("score|" + q + "|" + ",".join(map(str, cand)) + "|" + config.LLM_MODEL)
+        # 후보 글의 해시도 키에 넣음: 청크를 새로 만들면 같은 번호가 다른 글이 되므로, 옛 점수를 다른 글에 쓰지 않게
+        texts = ",".join(text_hash(self.items[i]["text"][:RERANK_CHARS])[:12] for i in cand)
+        key = text_hash("score|" + q + "|" + ",".join(map(str, cand)) + "|" + texts + "|" + config.LLM_MODEL)
         sc = self.score_cache.get(key)
         if sc is None:
             class Item(BaseModel):
@@ -516,6 +518,8 @@ class ProductIndex:
         it = self.items[i]
         if it["kind"] != "chunk":
             return it["text"]
+        if it.get("display"):
+            return it["display"]   # 데이터가 만든 화면 글(묶음 전체 · 틀 표 · 줄바꿈 · HTML 표) — 조각 이어 붙이기 불필요
         if not hasattr(self, "_by_doc"):
             by = {}
             for j, x in enumerate(self.items):

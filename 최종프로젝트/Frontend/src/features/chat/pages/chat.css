@@ -144,3 +144,16 @@
 .side-resizer:focus-visible { outline: none; }
 body.resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 900px) { .side-resizer { display: none; } .side.sources { min-width: 0; } }
+/* 금융상품 근거 문서: 재추출한 md 표를 표로 (로컬 미리보기) */
+.source-md .md { font-size: 12px; line-height: 1.7; }
+.source-md .md p { margin: 0 0 6px; }
+.source-md .md-table table { font-size: 11.5px; }
+.source-md .md th:first-child, .source-md .md td:first-child { white-space: normal; min-width: 6.5em; max-width: 10em; }
+/* 근거 문서 표: 한글은 낱말 단위로 줄바꿈(글자마다 세로로 쪼개지지 않게), 표 안의 표(설명서 틀 칸 안 금리표)는 칸 너비에 맞춤 */
+.source-md .md th, .source-md .md td { word-break: keep-all; overflow-wrap: anywhere; }
+.source-md .md td .md-table { margin: 4px 0; }
+.source-md .md td table { min-width: 0; width: 100%; }
+.source-md .md td table th:first-child, .source-md .md td table td:first-child { max-width: none; }
+.source-md .md td th, .source-md .md td td { padding: 3px 6px; }
+.md td.nw { white-space: nowrap; }
+.source-md .md > .md-table > table > tbody > tr > th:first-child, .source-md .md > .md-table > table > tr > th:first-child { overflow-wrap: normal; }  /* 행 이름 칸 날짜가 가운데서 끊기지 않게 */

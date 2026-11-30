@@ -341,10 +341,16 @@ flowchart TD
 | 패키지 | 자료 | 저장 | 검색·답변 |
 |---|---|---|---|
 | `law/` | 금융 법령 380개 · 조각 35,321 | DB `lawrag`, 읽기 전용 `law_reader` | 벡터 → 조문 단위 → 1~10위 + 위임·준용 연결 조문 → LLM 1회 (1위 점수 0.5338 미만이면 "찾지 못함"). 검색어에 조문 용어를 덧붙임: 보이스피싱·스미싱 → 전기통신금융사기, 대포통장 → 사기이용계좌 |
-| `product/` | 신한은행 판매 중 상품 391 · 문서 247 · 청크 2,218 | 파일 색인 (`data/public_rag/product/`) | 상품명 찾기(별칭·LLM 확인) → 상품으로 좁힌 벡터+BM25 → LLM 점수형 재순위 → 판매 상태·대상 상품 줄 |
+| `product/` | 신한은행 판매 중 상품 391 · 문서 247 · 청크 2,212 | 파일 색인 (`data/public_rag/product/`) | 상품명 찾기(별칭·LLM 확인) → 상품으로 좁힌 벡터+BM25 → LLM 점수형 재순위 → 판매 상태·대상 상품 줄 |
 | `noaction/` | 법령해석·비조치의견서 회신 4,366 · 현장건의 | DB `interp`, 읽기 전용 `interp_reader` | 회신 시기 조건 분리 → 벡터 20 → LLM 재순위 5 + 현장건의 → 직접성 판정 → 답, 못 찾으면 키워드 완화 |
 
 공개 자료 하나만 필요한 질문은 그 RAG 의 답변 흐름을 그대로, 사내와 섞이면 근거만 받아 에이전트가 종합합니다.
+
+**금융상품 데이터** (`AI/product_build/`) — 상품공시 PDF 247개에서 청크를 만드는 코드입니다. 서버는 만든 결과 파일만 읽습니다.
+- PDF 표·도식이 칸마다 한 줄로 풀리던 것을 쪽 이미지 + 원문 글자로 md 표로 다시 뽑고(원문 글자 대조를 통과한 쪽만), 그림에만 있던 글자, 글자 간격으로만 띄어 쓴 문서의 띄어쓰기, 줄글로 풀린 작은 표, OCR 문서 글을 바로잡았습니다. `s59_text_build` 한 명령으로 정한 순서대로 다시 만듭니다
+- 청크마다 **근거 화면 글**(`display`)을 따로 둡니다: 원문 PDF 처럼 줄바꿈을 잇고, 설명서의 '구분 | 내용' 틀은 2칸 표, 표는 병합 칸이 있는 HTML 표. 검색·LLM 이 읽는 글(`embed_text`)은 그대로라 검색 결과는 바뀌지 않습니다
+- 근거 칸은 금융상품 근거(`PRD-`)일 때만 HTML 표를 그립니다. 표·행·칸 태그와 병합 숫자만 남기고 나머지는 버립니다 (`AnswerMarkdown`, innerHTML 안 씀)
+- 청크 원문은 git 에 없어 담당자에게 받고, 바꾼 뒤 `scripts/build_product_vectors.py` 로 벡터를 다시 만듭니다. 공통 조항 번호(`meta/document_clause.csv`)는 같은 때 만든 청크와 짝입니다. 순서는 [AI/product_build/README.md](AI/product_build/README.md)
 데이터가 없는 RAG 는 도구로 등록하지 않아, 에이전트가 "준비 중"으로 안내합니다. 아직 없는 RAG 는 60초마다 다시 확인해서, DB 가 AI 서버보다 늦게 켜져도 저절로 붙습니다. 서버를 켤 때 공개 RAG 색인도 미리 읽어 첫 질문이 빠릅니다. 전체 데이터 구조는 [ERD.md](ERD.md).
 
 ### 8-1-2. 멀티턴
@@ -765,6 +771,7 @@ cd 최종프로젝트/Frontend && npx tsc -p tsconfig.app.json --noEmit && npx e
 │   │   ├── audit/anomaly.py  이상 접근 규칙 7개
 │   │   ├── rag_public/       공개 자료 RAG: law(법령), product(금융상품), noaction(비조치의견서) — 에이전트 도구
 │   │   └── api/              chat, ingest, org, docs, stats, audit, public_docs 라우터
+│   ├── product_build/        금융상품 데이터 만들기: PDF → 표 재추출·글 다듬기 → 섹션 → 청크·근거 화면 글 (원문·중간 결과는 git 제외)
 │   ├── scripts/              run_pipeline(무인), load_corpus, build_org, eval_*(평가, git 제외), ft_make_data·ft_train(추가 학습), gen_synth4·5(동명이인 세트), sim_access(이상 접근 모의), load_noaction·build_product_vectors(공개 RAG 준비)
 │   ├── eval/                 에이전트 평가 질문·보고서
 │   ├── data/public_rag/      공개 RAG 자료: 법령 덤프(LFS)·상품 목록·스키마 (원문·벡터는 git 제외)
@@ -778,7 +785,7 @@ cd 최종프로젝트/Frontend && npx tsc -p tsconfig.app.json --noEmit && npx e
 │   ├── security/             JWT 필터·유틸, SecurityConfig
 │   └── entity/ · repository/ · dto/ · exception/
 └── Frontend/
-    ├── src/features/         auth, chat(스트리밍·마크다운·멀티턴·근거 칸 너비 조절), review(적재·녹음·문서 종류·검수·본문 고치기), stats, admin(채팅 열람·공개 자료), profile
+    ├── src/features/         auth, chat(스트리밍·마크다운·멀티턴·근거 칸 너비 조절·금융상품 근거 HTML 표), review(적재·녹음·문서 종류·검수·본문 고치기), stats, admin(채팅 열람·공개 자료), profile
     ├── src/shared/           api 클라이언트, AuthContext, AppLayout, Logo, ConfirmDialog, Pager, 스타일
     ├── public/brand/         로고 (흰색·파란색·가로형), favicon
     └── nginx/ · Dockerfile   배포용 Nginx (인증서가 있으면 https, 없으면 http)

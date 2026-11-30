@@ -9,3 +9,4 @@ outputs
 eval
 tests
 Dockerfile
+product_build

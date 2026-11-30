@@ -18,9 +18,10 @@ interface Props {
   markdown?: boolean; // 답변: 마크다운으로 꾸며 보여 줌 (문서 조각은 원문 그대로)
   labels?: boolean; // 근거 문서: 소제목(질의요지:·회답: …) 굵게
   reveal?: Record<string, string>; // 질문에 쓴 이름 중 데이터에 없는 사람: {토큰: 친 말} — 가리지 않고 보여 줌 (화면에서만)
+  allowHtmlTable?: boolean; // 금융상품 근거: 서버가 검증한 HTML 표
 }
 
-export default function Restorable({ text, docIds, onCite, compact, markdown, labels, reveal }: Props) {
+export default function Restorable({ text, docIds, onCite, compact, markdown, labels, reveal, allowHtmlTable }: Props) {
   const { user } = useAuth();
   const [result, setResult] = useState<RestoreResult | null>(null);
   const [asking, setAsking] = useState(false);
@@ -45,7 +46,7 @@ export default function Restorable({ text, docIds, onCite, compact, markdown, la
   return (
     <div>
       {markdown ? (
-        <AnswerMarkdown text={shown} onCite={onCite} denied={result?.denied} />
+        <AnswerMarkdown text={shown} onCite={onCite} denied={result?.denied} allowHtmlTable={allowHtmlTable} />
       ) : (
         <div style={{ whiteSpace: 'pre-wrap', fontSize: compact ? 12 : 14, lineHeight: 1.8 }}>
           <MaskedText text={shown} onCite={onCite} denied={result?.denied} labels={labels} />
