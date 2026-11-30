@@ -87,7 +87,12 @@ export default function AdminPage() {
               <tbody>
                 {rows.map((u) => (
                   <tr key={u.id} className={`clickable${selected?.id === u.id ? ' selected' : ''}`} onClick={() => setSelected(u)}>
-                    <td><p style={{ fontWeight: 500 }}>{u.name}{u.admin && <span className="badge badge-gray" style={{ marginLeft: 6 }}>관리자</span>}</p><p className="small muted">{u.email}</p></td>
+                    <td>
+                      <div className="user-cell">
+                        <Avatar name={u.name} avatar={u.avatar} zoom={u.avatarZoom} x={u.avatarX} y={u.avatarY} />
+                        <div style={{ minWidth: 0 }}><p style={{ fontWeight: 500 }}>{u.name}{u.admin && <span className="badge badge-gray" style={{ marginLeft: 6 }}>관리자</span>}</p><p className="small muted">{u.email}</p></div>
+                      </div>
+                    </td>
                     <td>{u.team ?? '-'}</td>
                     <td>{u.position ?? '-'}</td>
                     <td>{roleName(u.role)}</td>
