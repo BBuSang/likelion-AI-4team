@@ -11,4 +11,10 @@ export interface StoredUser {
   position: string | null;
   role: Role;
   admin: boolean;
+  /** 프로필 이미지 키 (없으면 이름 첫 글자) */
+  avatar?: string | null;
+  /** 프로필 이미지 확대 %(100~300)·보이는 위치 %(0~100). 없으면 100·50·50 */
+  avatarZoom?: number | null;
+  avatarX?: number | null;
+  avatarY?: number | null;
 }

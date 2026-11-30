@@ -60,6 +60,21 @@ public class User {
     @Column(name = "emp_id", unique = true, length = 20)
     private String empId;
 
+    /** 프로필 이미지 파일명 (프론트 public/avatars/ 안, 예: a1.jpg). null 이면 이름 첫 글자 */
+    @Column(length = 20)
+    private String avatar;
+
+    /** 프로필 이미지 확대 % (100~300). null 이면 100 */
+    @Column(name = "avatar_zoom")
+    private Integer avatarZoom;
+
+    /** 프로필 이미지에서 보이는 위치 % (0~100, 50 이 가운데). null 이면 50 */
+    @Column(name = "avatar_x")
+    private Integer avatarX;
+
+    @Column(name = "avatar_y")
+    private Integer avatarY;
+
     @Column(name = "approved_by")
     private Long approvedBy;
 
