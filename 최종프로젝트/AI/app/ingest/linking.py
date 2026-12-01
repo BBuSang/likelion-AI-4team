@@ -17,12 +17,24 @@
   그 밖                                       → unresolved (이름 기준 토큰, 2주차 name_only 와 같음)
 검수자가 choices 로 고르면 그 결정을 따른다: {그룹 id: 기존 pid | "new" | "unresolved"}
 """
+import re
 import collections
 import secrets
 
 from app.pii import person_resolve, pii_pipeline
 
 WEAK = {"unique_link", "ambiguous"}  # 검수 화면에서 확인을 권하는 판단
+
+
+# 이름만으로 기존 사람과 이은 판단(unique_link) 가운데 자동 저장해도 되는 것: 직원
+#   직원은 사람이 적고 같은 이름이 드물어 거의 맞음(사람 정답 세트 holdout 32/32, synth2 739/740). 고객은 잘못 이으면 다른 고객의
+#   기록이 섞이므로 사람이 확인. 역할 단서가 없어도 직원 칸('처리: 홍길동', '상담 직원: …')에 적힌 이름은 직원으로 봄
+_STAFF_FIELD = re.compile(r"(?:상담\s?(?:직원|사|원)|담당(?:자|\s?직원)?|처리(?:자)?|접수(?:자)?|작성(?:자)?|검토(?:자)?|승인(?:자)?|심사(?:역|자)|"
+                          r"평가자|기안(?:자)?)\s*[:：]\s*$")
+
+
+def _auto_ok(basis, role, matched):
+    return basis == "unique_link" and len(matched) == 1 and role == "staff" and matched[0]["role"] == "staff"
 
 
 def pid_of(name, key):
@@ -94,6 +106,8 @@ def link(doc_id, text, spans, rag_cur, vault_cur, choices=None):
         affs = {s["aff"] for s in ss if s.get("aff")}
         roles = collections.Counter(s["role"] for s in ss if s.get("role"))
         role = roles.most_common(1)[0][0] if roles else None
+        if role is None and any(_STAFF_FIELD.search(text[max(0, s["start"] - 14):s["start"]]) for s in ss):
+            role = "staff"  # 직원 칸에 적힌 이름 — 다음 문서에서도 직원으로 알아보게 역할로 저장
         cands = [c for c in _candidates(rag_cur, name) if _role_ok(role, c["role"])]
 
         evidence, matched = [], []
@@ -147,6 +161,7 @@ def link(doc_id, text, spans, rag_cur, vault_cur, choices=None):
             s["person_key"], s["basis"] = key, basis
         groups.append({"id": gid, "name": name, "key": key, "pid": pid, "basis": basis, "role": role,
                        "affs": affs, "mentions": [[s["start"], s["end"]] for s in ss],
+                       "auto_ok": _auto_ok(basis, role, matched),
                        "candidates": [c["pid"] for c in matched], "evidence": evidence,
                        "anchors": anchor_pairs if key else set()})
     return out, groups
@@ -155,5 +170,5 @@ def link(doc_id, text, spans, rag_cur, vault_cur, choices=None):
 def public_groups(groups):
     """API 로 내보내는 판단 요약 (이름 원문·key 는 빼고 위치·근거만. 이름은 화면이 원문 위치로 보여 줌)."""
     return [{"id": g["id"], "mentions": g["mentions"], "basis": g["basis"], "pid": g["pid"],
-             "candidates": g["candidates"], "evidence": g["evidence"], "needs_check": g["basis"] in WEAK}
+             "candidates": g["candidates"], "evidence": g["evidence"], "needs_check": g["basis"] in WEAK, "auto_ok": g["auto_ok"]}
             for g in groups]

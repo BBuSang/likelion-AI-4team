@@ -246,7 +246,7 @@ def _weak_links(staging_id):
     저장 직전에 보는 이유: 같은 업로드의 앞 문서가 저장된 뒤의 사람 목록으로 판단해야 해서"""
     with db.vault_conn() as conn, conn.cursor() as cur:
         d = _load(cur, staging_id)
-    weak = [g for g in preview_links(staging_id, d["detected"], _doc=d) if g["needs_check"]]
+    weak = [g for g in preview_links(staging_id, d["detected"], _doc=d) if g["needs_check"] and not g["auto_ok"]]
     if not weak:
         return False
     review = d["review"] or {}

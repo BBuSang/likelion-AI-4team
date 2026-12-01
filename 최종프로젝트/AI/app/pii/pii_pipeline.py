@@ -96,7 +96,7 @@ def detect_scored(text):
         ps = [t[3].get(s["label"], 0.0) for t in toks if t[0] < s["end"] and s["start"] < t[1]]
         p = round(min(ps), 4) if ps else None
         flag = ("low_conf" if src in ("model", "name_model") and (p or 0.0) < REVIEW_MODEL_P  # 보태기 = 원래 모델은 놓친 자리
-                else "rule_added" if src == "complete"
+                else "rule_added" if src == "complete" and (p or 0.0) < REVIEW_MODEL_P  # 모델도 같은 라벨로 확신하면 둘이 같은 판단
                 else "disagree" if src == "rule" and s["label"] == "person" and (p or 0.0) < REVIEW_RULE_NAME_P
                 else None)
         likely_fp = (flag == "disagree" and (p or 0.0) < REVIEW_LIKELY_FP_P
