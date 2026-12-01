@@ -294,10 +294,12 @@ export default function ReviewPage() {
         <div className="page-head">
           <button className="btn btn-sm btn-ghost" onClick={() => leave('/ingest')}><ArrowLeft size={15} aria-hidden /> 목록</button>
           <div>
-            <h1>{doc.doc_id}</h1>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <h1>{doc.doc_id}</h1>
+              <span className={`badge ${DOC_STATUS[doc.status]?.cls ?? 'badge-gray'}`}>{DOC_STATUS[doc.status]?.n ?? doc.status}</span>
+            </div>
             <p>{doc.doc_type ?? '문서'} · 업로드 #{doc.job_id}</p>
           </div>
-          <span className={`badge ${DOC_STATUS[doc.status]?.cls ?? 'badge-gray'}`}>{DOC_STATUS[doc.status]?.n ?? doc.status}</span>
           <div className="spacer" />
           <button className="btn btn-sm" disabled={idx <= 0} onClick={() => goAsk(siblings[idx - 1])} aria-label="이전 문서"><ChevronLeft size={15} /></button>
           <span className="small muted">{idx + 1} / {siblings.length || 1}</span>
