@@ -15,7 +15,7 @@ interface DocDetail extends Omit<DocRow, 'chunks' | 'source'> { basis?: Record<s
 interface DelLog { id: number; doc_id: string; actor: string; reason: string; counts: Record<string, number>; created_at: string }
 
 const VIS: Record<string, { n: string; cls: string }> = {
-  public: { n: '공개', cls: 'badge-ok' }, team: { n: '팀', cls: 'badge-brand' }, restricted: { n: '제한(감사만)', cls: 'badge-warn' },
+  public: { n: '공개', cls: 'badge-ok' }, team: { n: '팀', cls: 'badge-brand' }, restricted: { n: '제한', cls: 'badge-warn' },
 };
 const ROLE: Record<string, string> = { STAFF: '직원', LEAD: '팀장', AUDITOR: '감사' };
 const PAGE = 30;
@@ -260,7 +260,7 @@ function MetaEditor({ d, onSaved }: { d: DocDetail; onSaved: () => void }) {
       {/* 세 칸 모두 같은 모양: 이름 → 드롭다운·입력칸 (공개 범위 설명은 그 칸 바로 밑) */}
       <label className="field" style={{ margin: 0 }}><span>공개 범위</span>
         <select className="select" value={vis} onChange={(e) => setVis(e.target.value)}>
-          <option value="public">공개</option><option value="team">팀</option><option value="restricted">제한 (감사만)</option>
+          <option value="public">공개</option><option value="team">팀</option><option value="restricted">제한</option>
         </select>
         <p className="small muted">{VIS_HELP[vis]}</p>
       </label>
