@@ -114,7 +114,11 @@ public class ChatController {
             ai.logRefused(AccessUser.of(u), u.getEmail(), req.docIds(), "no_purpose");  // 거절도 기록 (이상 접근 탐지, 39장)
             throw ApiException.badRequest("팀장·감사 역할의 실명 보기는 사유를 입력해야 합니다.");
         }
-        return ai.restore(AccessUser.of(u), u.getEmail(), req.text(), req.docIds(), purpose);
+        RestoreResult r = ai.restore(AccessUser.of(u), u.getEmail(), req.text(), req.docIds(), purpose);
+        // 관리자는 주말·야간에도 점검·테스트하므로 '업무 외 시간' 알림만 화면에 안 띄움 (복원 기록·통계의 이상 접근 목록은 그대로 남음)
+        if (!u.isAdmin() || r == null || r.warnings() == null) return r;
+        return new RestoreResult(r.text(), r.restored(), r.denied(), r.outside(), r.unknown(), r.docs(),
+                r.warnings().stream().filter(w -> !"off_hours".equals(w.rule())).toList());
     }
 
     /** 감사 말고는 직원 연결(emp_id)이 있어야 함 — 관리자 계정처럼 연결 없는 계정은 사내 문서를 못 봄 */

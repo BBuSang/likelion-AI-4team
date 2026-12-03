@@ -81,6 +81,43 @@ class IngestAndMeTest {
     }
 
     @Test
+    void leadSeesOnlyOwnUploads() throws Exception {
+        staff("lead2@ingest.test", Role.LEAD);
+        staff("auditor2@ingest.test", Role.AUDITOR);
+        String lead = token("lead2@ingest.test", "password123");
+        when(ai.getJson(anyString(), any())).thenReturn(om.readTree("{}"));
+        when(ai.postJson(anyString(), any())).thenReturn(om.readTree("{}"));
+        for (String key : new String[]{"job_id", "staging_id"}) {
+            when(ai.getJson("/ingest/owner", Map.of(key, 1L))).thenReturn(om.readTree("{\"uploader\":\"lead2@ingest.test\"}"));
+            when(ai.getJson("/ingest/owner", Map.of(key, 2L))).thenReturn(om.readTree("{\"uploader\":\"other@ingest.test\"}"));
+        }
+        // 목록은 본인 것만 달라고 함
+        mvc.perform(get("/api/ingest/jobs").header("Authorization", "Bearer " + lead)).andExpect(status().isOk());
+        verify(ai).getJson("/ingest/jobs", Map.of("limit", 50, "uploader", "lead2@ingest.test"));
+
+        Map<String, Object> review = Map.of("action", "reject"), text = Map.of("text", "글"), preview = Map.of();
+        for (String who : new String[]{"lead2@ingest.test", "auditor2@ingest.test"}) {
+            String t = token(who, "password123");
+            for (int id = 1; id <= 2; id++) {
+                boolean ok = id == 1 || who.startsWith("auditor");   // 남의 업로드는 감사만
+                var want = ok ? status().isOk() : status().isNotFound();
+                for (String path : new String[]{"/jobs/" + id, "/jobs/" + id + "/docs", "/docs/" + id})
+                    mvc.perform(get("/api/ingest" + path).header("Authorization", "Bearer " + t)).andExpect(want);
+                send(post("/api/ingest/jobs/" + id + "/cancel"), Map.of(), t).andExpect(want);
+                send(post("/api/ingest/docs/" + id + "/review"), review, t).andExpect(want);
+                send(post("/api/ingest/docs/" + id + "/text"), text, t).andExpect(want);
+                send(post("/api/ingest/docs/" + id + "/preview-links"), preview, t).andExpect(want);
+                send(post("/api/ingest/docs/" + id + "/reopen"), Map.of(), t).andExpect(want);
+            }
+            if (who.startsWith("lead")) {    // 막힌 요청은 AI 로 안 감
+                verify(ai, never()).postJson(startsWith("/ingest/jobs/2"), any());
+                verify(ai, never()).postJson(startsWith("/ingest/docs/2"), any());
+                verify(ai, never()).getJson(startsWith("/ingest/docs/2"), any());
+            }
+        }
+    }
+
+    @Test
     void ingestIsAdminOnlyAndUsesAccountEmail() throws Exception {
         staff("worker@ingest.test");
         String worker = token("worker@ingest.test", "password123");
@@ -144,5 +181,100 @@ class IngestAndMeTest {
         send(post("/api/auth/login"), Map.of("email", "pw@ingest.test", "password", "password123"), null)
                 .andExpect(status().isUnauthorized());
         token("pw@ingest.test", "newpassword1");
+    }
+
+    @Test
+    void changeAvatar() throws Exception {
+        staff("avatar@ingest.test");
+        String t = token("avatar@ingest.test", "password123");
+        send(put("/api/me/avatar"), Map.of("avatar", "https://evil.test/x.png"), t).andExpect(status().isBadRequest());
+        send(put("/api/me/avatar"), Map.of("avatar", "../a5.svg"), t).andExpect(status().isBadRequest());
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg"), t)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").value("a5.svg"));
+        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + t)).andExpect(jsonPath("$.avatar").value("a5.svg"));
+        // 확대·위치: 범위 밖이면 400, 안이면 저장
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg", "zoom", 50), t).andExpect(status().isBadRequest());
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg", "x", 101), t).andExpect(status().isBadRequest());
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg", "zoom", 180, "x", 40, "y", 20), t)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatarZoom").value(180))
+                .andExpect(jsonPath("$.avatarX").value(40)).andExpect(jsonPath("$.avatarY").value(20));
+        // 기본으로 되돌리면 확대·위치도 지움
+        send(put("/api/me/avatar"), new java.util.HashMap<String, Object>() {{ put("avatar", null); put("zoom", 200); }}, t)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").doesNotExist())
+                .andExpect(jsonPath("$.avatarZoom").doesNotExist());
+        send(put("/api/me/avatar"), Map.of("avatar", "a1.svg"), null).andExpect(status().isUnauthorized());
+    }
+
+    private static byte[] png(int w, int h) throws Exception {
+        var img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        var out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(img, "png", out);
+        return out.toByteArray();
+    }
+
+    private ResultActions upload(String token, String name, String type, byte[] bytes) throws Exception {
+        var b = multipart("/api/me/avatar/upload").file(new org.springframework.mock.web.MockMultipartFile("file", name, type, bytes));
+        return mvc.perform(token == null ? b : b.header("Authorization", "Bearer " + token));
+    }
+
+    @Test
+    void uploadAvatar() throws Exception {
+        staff("up1@ingest.test");
+        staff("up2@ingest.test");
+        String t1 = token("up1@ingest.test", "password123");
+        String t2 = token("up2@ingest.test", "password123");
+
+        // 이미지가 아니거나(확장자만 png), 비었거나, 로그인 안 했으면 거부
+        upload(t1, "x.png", "image/png", "not an image".getBytes()).andExpect(status().isBadRequest());
+        upload(t1, "x.png", "image/png", new byte[0]).andExpect(status().isBadRequest());
+        upload(null, "x.png", "image/png", png(10, 10)).andExpect(status().isUnauthorized());
+
+        // 큰 PNG 를 올리면 긴 변 512 이하 JPEG 로 다시 저장
+        String body = upload(t1, "me.png", "image/png", png(1200, 800)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String tok = om.readTree(body).get("token").asText();
+        assertThat(tok).matches("u_[0-9a-f]{18}");
+        mvc.perform(get("/api/me/avatar/upload").header("Authorization", "Bearer " + t1)).andExpect(jsonPath("$.token").value(tok));
+
+        // 이미지 주소는 로그인 없이 열림 (img 태그용)
+        var res = mvc.perform(get("/api/avatars/" + tok)).andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(res.getContentType()).isEqualTo("image/jpeg");
+        var saved = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(res.getContentAsByteArray()));
+        assertThat(saved.getWidth()).isEqualTo(512);
+        assertThat(saved.getHeight()).isEqualTo(341);
+        mvc.perform(get("/api/avatars/u_000000000000000000")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/avatars/a1.jpg")).andExpect(status().isNotFound());
+
+        // 내가 올린 사진은 프로필로 고를 수 있고, 남의 사진은 못 고름
+        send(put("/api/me/avatar"), Map.of("avatar", tok, "zoom", 150), t1)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").value(tok));
+        send(put("/api/me/avatar"), Map.of("avatar", tok), t2).andExpect(status().isBadRequest());
+
+        // 다시 올리면 새 토큰, 지금 쓰던 사진이면 새 사진으로 바뀌고 확대·위치는 처음대로. 예전 주소는 없어짐
+        String body2 = upload(t1, "me2.png", "image/png", png(100, 100)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String tok2 = om.readTree(body2).get("token").asText();
+        assertThat(tok2).isNotEqualTo(tok);
+        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + t1))
+                .andExpect(jsonPath("$.avatar").value(tok2)).andExpect(jsonPath("$.avatarZoom").doesNotExist());
+        mvc.perform(get("/api/avatars/" + tok)).andExpect(status().isNotFound());
+
+        // 지우기: 남의 사진은 못 지움(자기 것만 대상) · 프로필로 쓰던 사진이면 기본으로 · 이미지 주소도 없어짐
+        mvc.perform(delete("/api/me/avatar/upload").header("Authorization", "Bearer " + t2)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/avatars/" + tok2)).andExpect(status().isOk());
+        mvc.perform(delete("/api/me/avatar/upload").header("Authorization", "Bearer " + t1))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").doesNotExist());
+        mvc.perform(get("/api/avatars/" + tok2)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/me/avatar/upload").header("Authorization", "Bearer " + t1)).andExpect(jsonPath("$.token").doesNotExist());
+        mvc.perform(delete("/api/me/avatar/upload").header("Authorization", "Bearer " + t1)).andExpect(status().isNotFound());
+        mvc.perform(delete("/api/me/avatar/upload")).andExpect(status().isUnauthorized());
+
+        // 프로필로 안 쓰는 사진을 지우면 지금 프로필(미리 넣어 둔 이미지)은 그대로
+        String body3 = upload(t1, "me3.png", "image/png", png(50, 50)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(om.readTree(body3).get("token").asText()).startsWith("u_");
+        send(put("/api/me/avatar"), Map.of("avatar", "a5.svg"), t1).andExpect(status().isOk());
+        mvc.perform(delete("/api/me/avatar/upload").header("Authorization", "Bearer " + t1))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatar").value("a5.svg"));
     }
 }

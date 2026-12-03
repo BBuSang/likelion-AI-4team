@@ -320,10 +320,12 @@ export default function ReviewPage() {
         <div className="page-head">
           <button className="btn btn-sm btn-ghost" onClick={() => leave('/ingest')}><ArrowLeft size={15} aria-hidden /> 목록</button>
           <div>
-            <h1>{doc.doc_id}</h1>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <h1>{doc.doc_id}</h1>
+              <span className={`badge ${DOC_STATUS[doc.status]?.cls ?? 'badge-gray'}`}>{DOC_STATUS[doc.status]?.n ?? doc.status}</span>
+            </div>
             <p>{doc.doc_type ?? '문서'} · 업로드 #{doc.job_id}</p>
           </div>
-          <span className={`badge ${DOC_STATUS[doc.status]?.cls ?? 'badge-gray'}`}>{DOC_STATUS[doc.status]?.n ?? doc.status}</span>
           <div className="spacer" />
           <button className="btn btn-sm" disabled={idx <= 0} onClick={() => goAsk(siblings[idx - 1])} aria-label="이전 문서"><ChevronLeft size={15} /></button>
           <span className="small muted">{idx + 1} / {siblings.length || 1}</span>
@@ -554,7 +556,7 @@ export default function ReviewPage() {
       {askReopen && (
         <ConfirmDialog title={`${doc.doc_id} 재검수`} confirmLabel={busy ? '넘기는 중…' : '재검수'} busy={busy}
                        message={doc.status === 'stored'
-                         ? <>이 문서를 사람 검수로 다시 넘길까요?<br />저장된 문서는 검색에서 지워지고, 다시 승인할 때까지 답변에 쓰이지 않아요. 원문과 지금 개인정보 표시는 그대로 남아요.</>
+                         ? <>이 문서를 사람 검수로 다시 넘길까요?<br />저장된 문서는 검색에서 지워지고, 다시 승인할 때까지 답변에 쓰이지 않아요. 원문과 지금 개인정보 표시는 그대로 남아요.<br />다시 저장하면 공개 범위·팀·담당자는 처음 값(감사만)으로 돌아가니, 정해 둔 값이 있으면 다시 정해 주세요.</>
                          : <>반려한 문서를 사람 검수로 다시 넘길까요?<br />원문과 개인정보 표시는 그대로 남아요.</>}
                        onCancel={() => { if (!busy) setAskReopen(false); }}
                        onConfirm={reopen} />

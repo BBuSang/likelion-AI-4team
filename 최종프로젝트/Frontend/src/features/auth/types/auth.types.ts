@@ -32,6 +32,10 @@ export interface UserResponse {
   role: Role;
   admin: boolean;
   status: UserStatus;
+  avatar: string | null;
+  avatarZoom: number | null;
+  avatarX: number | null;
+  avatarY: number | null;
 }
 
 export interface Option {

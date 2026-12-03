@@ -246,7 +246,7 @@ def _weak_links(staging_id):
     저장 직전에 보는 이유: 같은 업로드의 앞 문서가 저장된 뒤의 사람 목록으로 판단해야 해서"""
     with db.vault_conn() as conn, conn.cursor() as cur:
         d = _load(cur, staging_id)
-    weak = [g for g in preview_links(staging_id, d["detected"], _doc=d) if g["needs_check"]]
+    weak = [g for g in preview_links(staging_id, d["detected"], _doc=d) if g["needs_check"] and not g["auto_ok"]]
     if not weak:
         return False
     review = d["review"] or {}
@@ -341,8 +341,19 @@ def job_summary(job_id):
     return dict(zip(keys, row)) | {"counts": counts, "auto_approved": auto}
 
 
-def list_jobs(limit=50):
-    """업로드 목록 (최근 순) + 상태별 문서 수"""
+def owner(job_id=None, staging_id=None):
+    """업로드(또는 그 안의 문서)를 올린 사람. 없으면 None — 스프링이 '본인 업로드만' 확인할 때 씀"""
+    with db.vault_conn() as conn:
+        if staging_id is not None:
+            row = conn.execute("SELECT j.uploader FROM vault.staging_doc d JOIN vault.ingest_job j ON j.id = d.job_id "
+                               "WHERE d.id = %s", (staging_id,)).fetchone()
+        else:
+            row = conn.execute("SELECT uploader FROM vault.ingest_job WHERE id = %s", (job_id,)).fetchone()
+    return row[0] if row else None
+
+
+def list_jobs(limit=50, uploader=None):
+    """업로드 목록 (최근 순) + 상태별 문서 수. uploader 를 주면 그 사람이 올린 것만"""
     with db.vault_conn() as conn, conn.cursor() as cur:
         cur.execute("""SELECT j.id, j.uploader, j.source, j.filename, j.total, j.status, j.created_at, j.error,
                               count(d.id) FILTER (WHERE d.status = 'pending'),
@@ -350,7 +361,8 @@ def list_jobs(limit=50):
                               count(d.id) FILTER (WHERE d.status = 'rejected'),
                               count(d.id) FILTER (WHERE d.status = 'failed')
                        FROM vault.ingest_job j LEFT JOIN vault.staging_doc d ON d.job_id = j.id
-                       GROUP BY j.id ORDER BY j.id DESC LIMIT %s""", (max(1, min(int(limit), 200)),))
+                       WHERE %s::text IS NULL OR j.uploader = %s
+                       GROUP BY j.id ORDER BY j.id DESC LIMIT %s""", (uploader, uploader, max(1, min(int(limit), 200))))
         keys = ("id", "uploader", "source", "filename", "total", "status", "created_at", "error",
                 "pending", "stored", "rejected", "failed")
         return [dict(zip(keys, r)) for r in cur.fetchall()]
@@ -415,6 +427,7 @@ def reopen_doc(staging_id, actor):
     """저장·반려된 문서 1건 → 검수 대기 (사람이 다시 승인해야만 저장. 자동 승인은 업로드 처리 때만 돌아서 다시 타지 않음)
     - 저장된 문서: 검색·보관소에서 뺌 (manage.unindex — 지우기와 같은 정리, 단 staging 원문·구간은 남김)
     - 마지막 검수 구간(final_spans)을 남겨 검수 화면이 그대로 불러옴. 반려 문서는 탐지 결과부터
+    - 다시 저장하면 공개 범위·팀·담당자는 화면 업로드의 처음 값(restricted)으로 돌아감 — 관리자가 정해 둔 값은 다시 정해야 함
     - 저장과 같은 잠금을 잡아 승인 중인 문서와 엇갈리지 않게 함. 검색에서 빼다 실패하면 저장 상태로 남고, 다시 누르면 남은 것만 뺌
     반환: {status, doc_id, from, removed{...}} 또는 None(없는 문서)"""
     from app.ingest import manage
@@ -426,8 +439,11 @@ def reopen_doc(staging_id, actor):
             if d is None:
                 return None
             vcur.execute("SELECT status FROM vault.ingest_job WHERE id = %s", (d["job_id"],))
-            if vcur.fetchone()[0] in BUSY_JOB:
+            job_status = vcur.fetchone()[0]
+            if job_status in BUSY_JOB:
                 raise Conflict("처리가 끝난 뒤에 재검수할 수 있어요")
+            if job_status == "canceled":  # 취소한 업로드의 반려 문서를 되살리지 않게
+                raise Conflict("취소한 업로드의 문서는 재검수할 수 없어요")
             if d["status"] not in REOPENABLE:
                 raise Conflict(f"재검수할 수 없는 상태: {d['status']}")
             removed = manage.unindex(d["doc_id"]) if d["status"] == "stored" else None

@@ -2,6 +2,7 @@ package com.saebom.backend.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.saebom.backend.ai.AiClient;
+import com.saebom.backend.entity.Role;
 import com.saebom.backend.exception.ApiException;
 import com.saebom.backend.security.UD;
 import jakarta.validation.Valid;
@@ -31,6 +32,18 @@ import java.util.Map;
 public class IngestController {
 
     private final AiClient ai;
+
+    /** 관리자·감사가 아니면(팀장) 본인이 올린 업로드만: 원문이 보이고 취소하면 저장된 문서까지 지워지므로 (사용자 결정 2026-11-30) */
+    private static boolean ownOnly(UD me) {
+        return !me.getUser().isAdmin() && me.getUser().getRole() != Role.AUDITOR;
+    }
+
+    /** 남의 업로드·문서면 없는 것과 같은 404 (있는지도 알리지 않음). key = job_id 또는 staging_id */
+    private void checkOwner(UD me, String key, long id) {
+        if (!ownOnly(me)) return;
+        JsonNode r = ai.getJson("/ingest/owner", Map.of(key, id));
+        if (r == null || !me.getEmail().equals(r.path("uploader").asText(null))) throw ApiException.notFound("찾을 수 없습니다.");
+    }
 
     public record UploadRequest(@NotBlank @Pattern(regexp = "jsonl|text") String source,
                                 @NotBlank @Size(max = 20_000_000) String content,
@@ -93,39 +106,45 @@ public class IngestController {
     }
 
     @GetMapping("/jobs")
-    public JsonNode jobs(@RequestParam(defaultValue = "50") int limit) {
-        return ai.getJson("/ingest/jobs", Map.of("limit", limit));
+    public JsonNode jobs(@AuthenticationPrincipal UD me, @RequestParam(defaultValue = "50") int limit) {
+        return ai.getJson("/ingest/jobs", ownOnly(me) ? Map.of("limit", limit, "uploader", me.getEmail()) : Map.of("limit", limit));
     }
 
     @GetMapping("/jobs/{id}")
-    public JsonNode job(@PathVariable long id) {
+    public JsonNode job(@AuthenticationPrincipal UD me, @PathVariable long id) {
+        checkOwner(me, "job_id", id);
         return ai.getJson("/ingest/jobs/" + id, Map.of());
     }
 
     /** 잘못 올린 업로드 취소 (검수 대기 문서는 버리고 이미 저장된 문서는 검색에서 지움). 처리 중이면 AI 가 409 */
     @PostMapping("/jobs/{id}/cancel")
     public JsonNode cancel(@AuthenticationPrincipal UD me, @PathVariable long id) {
+        checkOwner(me, "job_id", id);
         return ai.postJson("/ingest/jobs/" + id + "/cancel", Map.of("actor", me.getEmail()));
     }
 
     /** 재검수: 저장·반려된 문서 1건을 검수 대기로. 다시 승인해야만 저장됨 */
     @PostMapping("/docs/{id}/reopen")
     public JsonNode reopenDoc(@AuthenticationPrincipal UD me, @PathVariable long id) {
+        checkOwner(me, "staging_id", id);
         return ai.postJson("/ingest/docs/" + id + "/reopen", Map.of("actor", me.getEmail()));
     }
 
     @GetMapping("/jobs/{id}/docs")
-    public JsonNode docs(@PathVariable long id) {
+    public JsonNode docs(@AuthenticationPrincipal UD me, @PathVariable long id) {
+        checkOwner(me, "job_id", id);
         return ai.getJson("/ingest/jobs/" + id + "/docs", Map.of());
     }
 
     @GetMapping("/docs/{id}")
     public JsonNode doc(@AuthenticationPrincipal UD me, @PathVariable long id) {
+        checkOwner(me, "staging_id", id);
         return ai.getJson("/ingest/docs/" + id, Map.of("actor", me.getEmail()));
     }
 
     @PostMapping("/docs/{id}/preview-links")
-    public JsonNode preview(@PathVariable long id, @Valid @RequestBody PreviewRequest req) {
+    public JsonNode preview(@AuthenticationPrincipal UD me, @PathVariable long id, @Valid @RequestBody PreviewRequest req) {
+        checkOwner(me, "staging_id", id);
         Map<String, Object> body = new HashMap<>();
         body.put("spans", req.spans() == null ? List.of() : req.spans());
         body.put("choices", req.choices());
@@ -135,6 +154,7 @@ public class IngestController {
     /** 검수 때 본문 고치기 (받아쓰기 오류·화자 이름 등). 안 바뀐 곳의 구간은 옮기고 바뀐 곳은 AI 가 다시 탐지 */
     @PostMapping("/docs/{id}/text")
     public JsonNode editText(@AuthenticationPrincipal UD me, @PathVariable long id, @Valid @RequestBody EditTextRequest req) {
+        checkOwner(me, "staging_id", id);
         Map<String, Object> body = new HashMap<>();
         body.put("actor", me.getEmail());
         body.put("text", req.text());
@@ -144,6 +164,7 @@ public class IngestController {
 
     @PostMapping("/docs/{id}/review")
     public JsonNode review(@AuthenticationPrincipal UD me, @PathVariable long id, @Valid @RequestBody ReviewRequest req) {
+        checkOwner(me, "staging_id", id);
         Map<String, Object> body = new HashMap<>();
         body.put("actor", me.getEmail());
         body.put("action", req.action());

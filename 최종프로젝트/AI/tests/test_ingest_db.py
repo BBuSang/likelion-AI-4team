@@ -132,6 +132,18 @@ def test_flow(created):
     assert len(set.union(*person_tok)) == 2  # 사람 2명 (1·2·4 = 한 명, 3 = 다른 한 명)
 
 
+def test_owner_and_uploader_filter(created):
+    """팀장은 본인 업로드만 (막는 건 스프링, 여기는 확인용 값)"""
+    job_id, [d] = upload(created, "text", "공지 사항입니다.")
+    get = lambda path, **q: client.get("/internal/ingest" + path, params=q, headers=H)  # noqa: E731
+    assert get("/owner", job_id=job_id).json() == {"uploader": "it@saebom.test"}
+    assert get("/owner", staging_id=d["id"]).json() == {"uploader": "it@saebom.test"}
+    assert get("/owner", job_id=-1).status_code == 404 and get("/owner").status_code == 404
+    mine = get("/jobs", uploader="it@saebom.test").json()
+    assert job_id in [j["id"] for j in mine] and {j["uploader"] for j in mine} == {"it@saebom.test"}
+    assert get("/jobs", uploader="nobody@saebom.test").json() == []
+
+
 def test_reviewer_changes_and_reject(created):
     text = f"상담원 메모: {NAME} 고객 이메일 haram.do@example.com 로 서류 발송.\n비고 없음"
     _, [d] = upload(created, "text", text)
@@ -168,8 +180,8 @@ def test_auto_approve(created, monkeypatch):
     """정답 없는 문서: 검수 신호가 없으면 자동 저장(auto), 있으면 검수 대기 + 표시할 구간·힌트"""
     monkeypatch.setattr(config, "AUTO_APPROVE", True)
     plain = "지점 업무 안내: 다음 주 월요일부터 창구 운영 시간이 오전 9시로 바뀝니다."
-    one_char = "상담 메모: 린님께서 카드 재발급을 요청하셨습니다."  # 외자 이름 = 보완 규칙이 더한 구간 → 검수
-    content = "\n".join(json.dumps({"id": i, "text": t}, ensure_ascii=False) for i, t in (("P", plain), ("R", one_char)))
+    one_char = "상담 메모: 464039625067 신규 정보로 카드 재발급을 요청하셨습니다."  # 보완 규칙만 찾은 번호(모델은 확신 없음) → 검수
+    content = "\n".join(json.dumps({"id": i, "text": t, "doc_type": "공지"}, ensure_ascii=False) for i, t in (("P", plain), ("R", one_char)))
     job_id, docs = upload(created, "jsonl", content)
     st = {x["ext_id"]: x for x in docs}
     assert (st["P"]["status"], st["P"]["approved_by"]) == ("stored", "auto")
@@ -232,7 +244,7 @@ def test_reopen_rejected_and_auto(created, monkeypatch):
 
     monkeypatch.setattr(config, "AUTO_APPROVE", True)
     plain = "지점 업무 안내: 다음 주 화요일부터 상담 창구가 2층으로 옮겨집니다."
-    job_id, [a] = upload(created, "jsonl", json.dumps({"id": "P2", "text": plain}, ensure_ascii=False))
+    job_id, [a] = upload(created, "jsonl", json.dumps({"id": "P2", "text": plain, "doc_type": "공지"}, ensure_ascii=False))
     assert (a["status"], a["approved_by"]) == ("stored", "auto")
     r = reopen(a["id"])
     assert r.status_code == 200, r.text
@@ -241,6 +253,15 @@ def test_reopen_rejected_and_auto(created, monkeypatch):
     assert after["status"] == "pending" and after["approved_by"] is None   # 자동 저장으로 돌아가지 않음
     assert chunk_count(after["doc_id"]) == 0
     assert client.get(f"/internal/ingest/jobs/{job_id}", headers=H).json()["auto_approved"] == 0
+
+
+def test_reopen_canceled_job_refused(created):
+    """취소한 업로드의 반려 문서는 되살리지 않음"""
+    job_id, [d] = upload(created, "text", f"{NAME} 고객 메모 (취소할 업로드)")
+    client.post(f"/internal/ingest/docs/{d['id']}/review", headers=H,
+                json={"actor": "reviewer@saebom.test", "action": "reject", "reason": "반려"})
+    assert client.post(f"/internal/ingest/jobs/{job_id}/cancel", headers=H, json={"actor": "reviewer@saebom.test"}).status_code == 200
+    assert reopen(d["id"]).status_code == 409
 
 
 def test_reopen_missing():
