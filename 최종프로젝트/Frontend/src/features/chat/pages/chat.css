@@ -14,10 +14,12 @@
 .bubble-user { align-self: flex-end; max-width: 70%; background: var(--brand); color: #fff; padding: 9px 14px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; }
 .answer { align-self: flex-start; max-width: 88%; width: 100%; border: 1px solid var(--line); background: #fbfcff; border-radius: 4px 14px 14px 14px; padding: 12px 16px; cursor: default; }
 .answer.focused { border-color: #b9ccff; }
-.composer { display: flex; gap: 8px; align-items: center; margin: 0 20px 18px; border: 1px solid var(--line-strong); border-radius: 12px; padding: 6px 6px 6px 14px; background: #fff; }
-.composer:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
-.composer input { flex: 1; border: none; outline: none; background: transparent; }
-.empty { margin: auto; text-align: center; max-width: 440px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.composer { display: flex; gap: 8px; align-items: center; margin: 0 20px 18px; border: 1px solid transparent; box-shadow: 0 4px 10px rgba(0, 0, 0, .07), 0 0 1px rgba(0, 0, 0, .35); border-radius: 25px; padding: 6px 6px 6px 20px; background: #fff; } /* 높이 50px, 양끝이 둥근 알약 모양 */
+.composer:focus-within { box-shadow: 0 4px 16px rgba(0, 0, 0, .10), 0 0 1px rgba(0, 0, 0, .35); } /* 선 대신 얇은 윤곽 + 짧은 그림자, 입력 중엔 그림자만 살짝 진하게 */
+.composer input { flex: 1; height: 32px; font-size: 15px; border: none; outline: none; background: transparent; }
+.composer .btn-sm { height: 36px; width: 36px; padding: 0; border-radius: 50%; }
+.empty { margin: auto; padding-bottom: 96px; text-align: center; width: min(760px, 100%); display: flex; flex-direction: column; align-items: center; gap: 8px; } /* 아래 여백만큼 가운데보다 조금 위로 */
+.empty h2 { font-size: 24px; margin-bottom: 4px; }
 .examples { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 8px; }
 /* 답변 마크다운 (AnswerMarkdown) */
 .md { font-size: 14px; line-height: 1.75; word-break: keep-all; overflow-wrap: anywhere; }
@@ -157,3 +159,5 @@ body.resizing { cursor: col-resize; user-select: none; }
 .source-md .md td th, .source-md .md td td { padding: 3px 6px; }
 .md td.nw { white-space: nowrap; }
 .source-md .md > .md-table > table > tbody > tr > th:first-child, .source-md .md > .md-table > table > tr > th:first-child { overflow-wrap: normal; }  /* 행 이름 칸 날짜가 가운데서 끊기지 않게 */
+/* 새 채팅: 입력란이 가운데 안내 아래에 */
+.empty .composer { align-self: stretch; margin: 16px 0 0; text-align: left; }
