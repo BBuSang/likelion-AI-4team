@@ -163,6 +163,7 @@ export default function ChatPage() {
   }, []);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const refocus = useRef(false);
   const sideRef = useRef<HTMLElement>(null);
   const chatRef = useRef<HTMLElement>(null);
 
@@ -314,6 +315,7 @@ export default function ChatPage() {
     const userMsg: Msg = { id: uid(), role: 'user', text: query };
     update(convId!, (c) => ({ ...c, at: Date.now(), msgs: [...c.msgs, userMsg] }));
     setQ('');
+    refocus.current = true; // 첫 질문이면 입력란이 맨 아래로 옮겨지며 새로 그려짐 → 커서를 다시 넣어 줌
     // 답변 스트리밍: 자리를 먼저 만들고 단계·조각이 올 때마다 채움. 끝나면 결과(전체 글 기준 출력 검사)로 바꿈
     const id = uid();
     const patch = (fn: (m: Msg) => Msg) =>
@@ -360,6 +362,18 @@ export default function ChatPage() {
   };
   const shown = convs.filter((c) => c.title.includes(filter.trim()));
 
+  // 새 채팅(질문 없는 대화)에서는 입력란을 가운데 안내 아래에, 첫 질문을 보내면 맨 아래로
+  const isEmpty = !current || (current.loaded && !current.msgs.length);
+  useEffect(() => {
+    if (!isEmpty && refocus.current) inputRef.current?.focus();
+    refocus.current = false;
+  }, [isEmpty]);
+  const composer = (
+    <form className="composer" onSubmit={send}>
+      <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="질문을 입력하세요" maxLength={1000} />
+      <button className="btn btn-primary btn-sm" disabled={busy || !q.trim()} aria-label="보내기"><Send size={15} /></button>
+    </form>
+  );
   return (
     <>
       <aside className={`panel side chat-list${listOpen ? '' : ' collapsed'}`} aria-hidden={!listOpen}>
@@ -401,13 +415,13 @@ export default function ChatPage() {
         <div className="chat-body">
           {openErr && <div className="alert alert-bad">{openErr}</div>}
           {current && !current.loaded && !openErr && <p className="small muted">대화를 불러오는 중…</p>}
-          {(!current || (current.loaded && !current.msgs.length)) && (
+          {isEmpty && (
             <div className="empty">
               <LogoLarge tone="blue" width={64} className="empty-logo" />
               <h2>무엇을 찾아 드릴까요?</h2>
               <p className="muted">답변 속 개인정보는 가려진 채로 보여요.<br></br>
                  권한이 있는 문서만 실명으로 볼 수 있어요.</p>
-              
+              {composer}
             </div>
           )}
           {current?.msgs.map((m, i) => m.role === 'user' ? (
@@ -471,10 +485,7 @@ export default function ChatPage() {
           <div ref={endRef} />
         </div>
 
-        <form className="composer" onSubmit={send}>
-          <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="질문을 입력하세요" maxLength={1000} />
-          <button className="btn btn-primary btn-sm" disabled={busy || !q.trim()} aria-label="보내기"><Send size={15} /></button>
-        </form>
+        {!isEmpty && composer}
       </section>
 
       {toDelete && (
